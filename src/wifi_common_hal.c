@@ -219,7 +219,7 @@ pthread_t monitor_thread;
 pthread_t wpa_health_mon_thread;
 void* monitor_thread_task(void *param);
 void* monitor_wpa_health(void* param);
-static int wifi_getWpaSupplicantStatus();
+int wifi_getWpaSupplicantStatus();
 static int wifi_openWpaSupConnection();
 static INT wifi_getRadioSignalParameter (const CHAR* parameter, CHAR *output_string);
 
@@ -1528,7 +1528,7 @@ static int wifi_getRadioChannelFromFrequency(int frequency)
 }
 
 // Ping to wpa_supplicant and get connection Status, Ret = 0-> success, -1-> Response failure ,-2-> Command failure
-static int wifi_getWpaSupplicantStatus()
+int wifi_getWpaSupplicantStatus()
 {
     int retStatus = -1;
     char temp_buff[50];

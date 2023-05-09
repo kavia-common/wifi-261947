@@ -60,7 +60,7 @@ extern size_t printf_decode(u8 *buf, size_t maxlen, const char *str);
 
 #define MAX_NEIGHBOR_LIMIT  32            /* Max number of APs in neighbor report */
 #ifdef WIFI_CLIENT_ROAMING
-#define WIFI_ROAMING_CONFIG_FILE "/opt/secure/wifi/wifi_roamingControl.json"  /* Persistent storage for Roaming Configuration */
+static const char* WIFI_ROAMING_CONFIG_FILE = "/opt/secure/wifi/wifi_roamingControl.json";  /* Persistent storage for Roaming Configuration */
 #define WIFI_DEFAULT_ROAMING_ENABLE false
 #define WIFI_DEFAULT_PRE_ASSN_BEST_THRLD -67
 #define WIFI_DEFAULT_PRE_ASSN_BEST_DELTA 3
@@ -212,12 +212,6 @@ BOOL isDualBandSupported();
 int triggerWpsPush(char *bssid);
 
 #ifdef WIFI_CLIENT_ROAMING
-//  @brief This call will read the given file as argument
-static char* readPersistentFile(char *fileName);
-//  @brief this call writes the given json data to the given fileName as argument
-static int writeToPersistentFile (char *fileName, cJSON *pRoamingCtrl_data);
-// @brief store wifi roaming configurations to persistent file
-int persist_roaming_config(wifi_roamingCtrl_t*);
 // @brief start wifi signal monitor thread for continues signal monitoring.
 void start_wifi_signal_monitor_timer(void *arg);
 
@@ -1669,13 +1663,98 @@ INT wifi_clearSSIDInfo(INT ssidIndex) {
 
 #ifdef WIFI_CLIENT_ROAMING
 
+static int wifi_is_valid_threshold(int threshold)
+{
+    return ((threshold <= 0) && (threshold >= -200));
+}
+
+static int roaming_controls_get(wifi_roamingCtrl_t *roaming_controls_ptr)
+{
+    char* ptr = NULL;
+    int retStatus = RETURN_OK;
+
+    WIFI_LOG_DEBUG("Entering ... (%s) \n",__FUNCTION__);
+
+    if (roaming_controls_ptr == NULL) {
+        WIFI_LOG_ERROR("NULL input \n");
+        return RETURN_ERR;
+    }
+
+    memcpy(roaming_controls_ptr, &pstRoamingCtrl, sizeof(wifi_roamingCtrl_t));
+
+    // TODO :- Optimize Get Operation, Returning Global is Sufficient . ?
+    pthread_mutex_lock(&wpa_sup_lock);
+    retStatus = wpaCtrlSendCmd("GET roaming_controls");
+    if (retStatus == 0)
+    {
+        ptr = getValue(return_buf, "roaming_enable");
+        if (ptr == NULL) {
+            WIFI_LOG_ERROR("Failure in getting roaming_enable. \n");
+            retStatus = RETURN_ERR;
+            goto exit_err;
+        }
+        else {
+            roaming_controls_ptr->roamingEnable = strtol(ptr, NULL, 10);
+            WIFI_LOG_DEBUG("[%s] Roaming Enable = %d\n", __FUNCTION__, roaming_controls_ptr->roamingEnable);
+        }
+        ptr = ptr + strlen(ptr) + 1;
+        ptr = getValue(ptr, "pre_assn_best_threshold_level");
+        if (ptr == NULL) {
+            WIFI_LOG_ERROR("Failure in getting pre_assn_best_threshold_level. \n");
+            retStatus = RETURN_ERR;
+            goto exit_err;
+        }
+        else {
+            roaming_controls_ptr->preassnBestThreshold = strtol(ptr, NULL, 10);
+            WIFI_LOG_DEBUG("[%s] preassnBestThreshold  = %d\n", __FUNCTION__, roaming_controls_ptr->preassnBestThreshold);
+        }
+        ptr = ptr + strlen(ptr) + 1;
+        ptr = getValue(ptr, "pre_assn_best_delta_level");
+        if (ptr == NULL) {
+            WIFI_LOG_ERROR("Failure in getting pre_assn_best_delta_level. \n");
+            retStatus = RETURN_ERR;
+            goto exit_err;
+        }
+        else {
+            roaming_controls_ptr->preassnBestDelta = strtol(ptr, NULL, 10);
+            WIFI_LOG_DEBUG("[%s] preassnBestDelta = %d\n", __FUNCTION__, roaming_controls_ptr->preassnBestDelta);
+        }
+        ptr = ptr + strlen(ptr) + 1;
+        ptr = getValue(ptr, "kvr_enable");
+        if (ptr == NULL) {
+            // kvr_enable is not a mandatory param, in xi5 this param will not be available , hence don't return failure.
+            WIFI_LOG_ERROR("Failure in getting kvr_enable. \n");
+        } else {
+            roaming_controls_ptr->roam80211kvrEnable = strtol(ptr, NULL, 10);
+            WIFI_LOG_DEBUG("[%s] roam80211kvrEnable = %d\n", __FUNCTION__, roaming_controls_ptr->roam80211kvrEnable);
+        }
+
+    } else {
+        WIFI_LOG_ERROR("GET ROAMING_CONTROLS failed , Status = %d \n",retStatus);
+        retStatus = RETURN_ERR;
+    }
+exit_err:
+    pthread_mutex_unlock(&wpa_sup_lock);
+    return retStatus;
+}
+
+static int wpa_supplicant_parameter_set_int(const char* parameter, INT value)
+{
+    int status;
+    pthread_mutex_lock(&wpa_sup_lock);
+    snprintf(cmd_buf, sizeof(cmd_buf), "SET %s %d", parameter, value);
+    status = wpaCtrlSendCmd(cmd_buf);
+    pthread_mutex_unlock(&wpa_sup_lock);
+    return status;
+}
+
 static int wifi_set_signal_monitor(int rssi_threshold)
 {
     int status = RETURN_ERR;
     char cmd[BUFF_LEN_64];
 
     memset(cmd,0,sizeof(cmd));
-    sprintf(cmd,"SIGNAL_MONITOR THRESHOLD=%d HYSTERESIS=2",rssi_threshold); // Adding HYSTERESIS to reduce events overhead. 
+    sprintf(cmd,"SIGNAL_MONITOR THRESHOLD=%d HYSTERESIS=2",rssi_threshold); // Adding HYSTERESIS to reduce events overhead.
     pthread_mutex_lock(&wpa_sup_lock);
     wpaCtrlSendCmd("SIGNAL_MONITOR");
     status = wpaCtrlSendCmd(cmd);
@@ -1688,457 +1767,463 @@ static int wifi_set_signal_monitor(int rssi_threshold)
     return status;
 }
 
-static int wifi_is_valid_threshold(int threshold)
+static int roaming_controls_apply (wifi_roamingCtrl_t *roaming_controls_ptr)
 {
-    return ((threshold <= 0) && (threshold >= -200));
-}
+    if (NULL == roaming_controls_ptr)
+    {
+        WIFI_LOG_ERROR("NULL input \n");
+        return RETURN_ERR;
+    }
 
-int wifi_setRoamingControl (int ssidIndex, wifi_roamingCtrl_t *pRoamingCtrlCfg)
-{
-    wifi_roamingCtrl_t currentCfg;
-    int status = -1;
-    char cmd[64];
+    WIFI_LOG_INFO("Setting Roaming Configuration :- [" \
+            "roamingEnable=%d,preassnBestThreshold=%d,preassnBestDelta=%d," \
+            "selfSteerOverride=%d,postAssnLevelDeltaConnected=%d,postAssnSelfSteerThreshold=%d," \
+            "postAssnSelfSteerTimeframe=%d,postAssnBackOffTime=%d,postAssnLevelDeltaDisconnected=%d," \
+            "postAssnAPcontrolThresholdLevel=%d,postAssnAPcontrolTimeframe=%d,80211kvrEnable=%d]\n",
+            roaming_controls_ptr->roamingEnable, roaming_controls_ptr->preassnBestThreshold, roaming_controls_ptr->preassnBestDelta,
+            roaming_controls_ptr->selfSteerOverride, roaming_controls_ptr->postAssnLevelDeltaConnected, roaming_controls_ptr->postAssnSelfSteerThreshold,
+            roaming_controls_ptr->postAssnSelfSteerTimeframe,roaming_controls_ptr->postAssnBackOffTime, roaming_controls_ptr->postAssnLevelDeltaDisconnected,
+            roaming_controls_ptr->postAssnAPctrlThreshold,roaming_controls_ptr->postAssnAPctrlTimeframe,roaming_controls_ptr->roam80211kvrEnable);
+
+    wifi_roamingCtrl_t current_roaming_controls;
     int refreshNeeded = 0;
 
-    if(NULL == pRoamingCtrlCfg) {
-        WIFI_LOG_ERROR("Input pointer is NULL \n");
-        return -1;
-    }
-    memset(&currentCfg,0,sizeof(currentCfg));
-
-    // Get Curret Configurations and set individual param only if changed
-    status = wifi_getRoamingControl(ssidIndex,&currentCfg);
-    if(status == 0) {
-         if(currentCfg.roamingEnable != pRoamingCtrlCfg->roamingEnable) {
-            snprintf(cmd_buf, sizeof(cmd_buf), "SET roaming_enable %d", pRoamingCtrlCfg->roamingEnable);
-            pthread_mutex_lock(&wpa_sup_lock);
-            status = wpaCtrlSendCmd(cmd_buf);
-            pthread_mutex_unlock(&wpa_sup_lock);
-            refreshNeeded = true;
-            if(status != 0) {
-                WIFI_LOG_ERROR("Failed to set roaming enable.! \n");
-                return RETURN_ERR;
-            }
-            WIFI_LOG_INFO("Successfully set roamingEnable to %d\n", pRoamingCtrlCfg->roamingEnable);
-         } else {
-             WIFI_LOG_DEBUG("Trying to set same value for roamingEnable, Ignoring SET operation.\n");
-         }
-         pstRoamingCtrl.roamingEnable = pRoamingCtrlCfg->roamingEnable;
-
-         // Check Roaming is enabled Or Not, If Not DONOT Allow to SET/GET
-        /* if(pRoamingCtrlCfg->roamingEnable == 0 && currentCfg.roamingEnable == 0) {
-             WIFI_LOG_ERROR("Romaing Feature is not enabled, Ignoring SET request.!\n");
-             return -2;
-          } */
-
-         if(currentCfg.preassnBestThreshold != pRoamingCtrlCfg->preassnBestThreshold && wifi_is_valid_threshold(pRoamingCtrlCfg->preassnBestThreshold)) {
-            snprintf(cmd_buf, sizeof(cmd_buf), "SET pre_assn_best_threshold_level %d", pRoamingCtrlCfg->preassnBestThreshold);
-            pthread_mutex_lock(&wpa_sup_lock);
-            status = wpaCtrlSendCmd(cmd_buf);
-            pthread_mutex_unlock(&wpa_sup_lock);
-            if(status != 0) {
-                WIFI_LOG_ERROR("Failed to set pre_assn_best_threshold_level.! \n");
-                return RETURN_ERR;
-            }
-            WIFI_LOG_INFO("Successfully set preassnBestThreshold to %d\n", pRoamingCtrlCfg->preassnBestThreshold);
-         } else if(currentCfg.preassnBestThreshold == pRoamingCtrlCfg->preassnBestThreshold)
-             WIFI_LOG_DEBUG("Trying to set same value for preassnBestThreshold, Ignoring SET operation.\n");
-         else{
-             WIFI_LOG_ERROR("Failed to set pre_assn_best_threshold_level - Invalid value = %d \n",pRoamingCtrlCfg->preassnBestThreshold);
-             return RETURN_ERR;
-         }
-         pstRoamingCtrl.preassnBestThreshold = pRoamingCtrlCfg->preassnBestThreshold;
-
-         if(currentCfg.preassnBestDelta != pRoamingCtrlCfg->preassnBestDelta) {
-            snprintf(cmd_buf, sizeof(cmd_buf), "SET pre_assn_best_delta_level %d", pRoamingCtrlCfg->preassnBestDelta);
-            pthread_mutex_lock(&wpa_sup_lock);
-            status = wpaCtrlSendCmd(cmd_buf);
-            pthread_mutex_unlock(&wpa_sup_lock);
-            if(status != 0) {
-                WIFI_LOG_ERROR("Failed to set pre_assn_best_delta_level.! \n");
-                return RETURN_ERR;
-            }
-            WIFI_LOG_INFO("Successfully set preassnBestDelta to %d\n", pRoamingCtrlCfg->preassnBestDelta);
-         } else {
-             WIFI_LOG_DEBUG("Trying to set same value for preassnBestDelta, Ignoring SET operation.\n");
-         }
-         pstRoamingCtrl.preassnBestDelta = pRoamingCtrlCfg->preassnBestDelta;
-
-        // Setting Post Association params
-        if(currentCfg.roam80211kvrEnable != pRoamingCtrlCfg->roam80211kvrEnable) {
-            snprintf(cmd_buf, sizeof(cmd_buf), "SET kvr_enable %d", pRoamingCtrlCfg->roam80211kvrEnable);
-            pthread_mutex_lock(&wpa_sup_lock);
-            wpaCtrlSendCmd(cmd_buf);
-            pthread_mutex_unlock(&wpa_sup_lock);
-            WIFI_LOG_INFO("Successfully set 80211kvrEnable to %d\n", pRoamingCtrlCfg->roam80211kvrEnable);
-        } else {
-            WIFI_LOG_DEBUG("Trying to set same value for 80211kvrEnable,Ignoring SET operation.\n");
-        }
-        pstRoamingCtrl.roam80211kvrEnable = pRoamingCtrlCfg->roam80211kvrEnable;
-
-        // Save the current values to persistent file
-        pthread_mutex_lock(&wpa_sup_lock);
-        wpaCtrlSendCmd("SAVE_CONFIG");
-        pthread_mutex_unlock(&wpa_sup_lock);
-         
-    } else {
+    // Get Current Configurations and set individual params only if changed
+    if (RETURN_OK != roaming_controls_get(&current_roaming_controls))
         WIFI_LOG_ERROR("Failed to get current roaming Config \n");
+
+    if (current_roaming_controls.roamingEnable == roaming_controls_ptr->roamingEnable)
+        WIFI_LOG_DEBUG("Trying to set same value for roamingEnable, Ignoring SET operation.\n");
+    else if (0 != wpa_supplicant_parameter_set_int("roaming_enable", roaming_controls_ptr->roamingEnable))
+    {
+        WIFI_LOG_ERROR("Failed to set roaming enable.! \n");
+        return RETURN_ERR;
     }
+    else
+    {
+        WIFI_LOG_INFO("Successfully set roamingEnable to %d\n", roaming_controls_ptr->roamingEnable);
+        refreshNeeded = true;
+    }
+    pstRoamingCtrl.roamingEnable = roaming_controls_ptr->roamingEnable;
+
+    // Check Roaming is enabled Or Not, If Not DONOT Allow to SET/GET
+   /* if(pRoamingCtrlCfg->roamingEnable == 0 && currentCfg.roamingEnable == 0) {
+        WIFI_LOG_ERROR("Romaing Feature is not enabled, Ignoring SET request.!\n");
+        return -2;
+     } */
+
+    if (current_roaming_controls.preassnBestThreshold == roaming_controls_ptr->preassnBestThreshold)
+        WIFI_LOG_DEBUG("Trying to set same value for preassnBestThreshold, Ignoring SET operation.\n");
+    else if (!wifi_is_valid_threshold(roaming_controls_ptr->preassnBestThreshold))
+    {
+        WIFI_LOG_ERROR("Failed to set pre_assn_best_threshold_level - Invalid value = %d \n", roaming_controls_ptr->preassnBestThreshold);
+        return RETURN_ERR;
+    }
+    else if (0 != wpa_supplicant_parameter_set_int("pre_assn_best_threshold_level", roaming_controls_ptr->preassnBestThreshold))
+    {
+        WIFI_LOG_ERROR("Failed to set pre_assn_best_threshold_level.! \n");
+        return RETURN_ERR;
+    }
+    else
+        WIFI_LOG_INFO("Successfully set preassnBestThreshold to %d\n", roaming_controls_ptr->preassnBestThreshold);
+    pstRoamingCtrl.preassnBestThreshold = roaming_controls_ptr->preassnBestThreshold;
+
+    if (current_roaming_controls.preassnBestDelta == roaming_controls_ptr->preassnBestDelta)
+        WIFI_LOG_DEBUG("Trying to set same value for preassnBestDelta, Ignoring SET operation.\n");
+    else if (0 != wpa_supplicant_parameter_set_int("pre_assn_best_delta_level", roaming_controls_ptr->preassnBestDelta))
+    {
+        WIFI_LOG_ERROR("Failed to set pre_assn_best_delta_level.! \n");
+        return RETURN_ERR;
+    }
+    else
+        WIFI_LOG_INFO("Successfully set preassnBestDelta to %d\n", roaming_controls_ptr->preassnBestDelta);
+    pstRoamingCtrl.preassnBestDelta = roaming_controls_ptr->preassnBestDelta;
+
+    if (current_roaming_controls.roam80211kvrEnable == roaming_controls_ptr->roam80211kvrEnable)
+        WIFI_LOG_DEBUG("Trying to set same value for 80211kvrEnable,Ignoring SET operation.\n");
+    else
+    {
+        wpa_supplicant_parameter_set_int("kvr_enable", roaming_controls_ptr->roam80211kvrEnable);
+        WIFI_LOG_INFO("Successfully set 80211kvrEnable to %d\n", roaming_controls_ptr->roam80211kvrEnable);
+    }
+    pstRoamingCtrl.roam80211kvrEnable = roaming_controls_ptr->roam80211kvrEnable;
+
+    // Save the current values to wpa_supplicant conf file
+    pthread_mutex_lock(&wpa_sup_lock);
+    wpaCtrlSendCmd("SAVE_CONFIG");
+    pthread_mutex_unlock(&wpa_sup_lock);
+
     // Setting Post Association params
 
-    if(pstRoamingCtrl.selfSteerOverride != pRoamingCtrlCfg->selfSteerOverride) {
-        pstRoamingCtrl.selfSteerOverride = pRoamingCtrlCfg->selfSteerOverride;
+    if (pstRoamingCtrl.selfSteerOverride == roaming_controls_ptr->selfSteerOverride)
+        WIFI_LOG_DEBUG("Trying to set same value for selfSteerOverride, Ignoring SET operation.\n");
+    else
+    {
+        pstRoamingCtrl.selfSteerOverride = roaming_controls_ptr->selfSteerOverride;
         refreshNeeded = true;
         WIFI_LOG_INFO("Successfully set selfSteerOverride to %d\n", pstRoamingCtrl.selfSteerOverride);
-    } else {
-        WIFI_LOG_DEBUG("Trying to set same value for selfSteerOverride, Ignoring SET operation.\n");
     }
-    // Set Roaming Mode 
-    if((pstRoamingCtrl.roam80211kvrEnable == true) && (pstRoamingCtrl.selfSteerOverride == false)) {
+    // Set Roaming Mode
+    if ((pstRoamingCtrl.roam80211kvrEnable == true) && (pstRoamingCtrl.selfSteerOverride == false))
+    {
         cur_roaming_mode = WIFI_HAL_ROAMING_MODE_AP_STEERING;
         WIFI_LOG_INFO("Setting Roaming mode to AP Controlled..\n");
     }
-    else {
+    else
+    {
         cur_roaming_mode = WIFI_HAL_ROAMING_MODE_SELF_STEERING;
         WIFI_LOG_INFO("Setting Roaming mode to Self Steering..\n");
     }
 
-    if(pstRoamingCtrl.postAssnLevelDeltaConnected != pRoamingCtrlCfg->postAssnLevelDeltaConnected) {
-        pstRoamingCtrl.postAssnLevelDeltaConnected = pRoamingCtrlCfg->postAssnLevelDeltaConnected;
+    if (pstRoamingCtrl.postAssnLevelDeltaConnected != roaming_controls_ptr->postAssnLevelDeltaConnected)
+    {
+        pstRoamingCtrl.postAssnLevelDeltaConnected = roaming_controls_ptr->postAssnLevelDeltaConnected;
         WIFI_LOG_INFO("Successfully set postAssnLevelDeltaConnected to %d\n", pstRoamingCtrl.postAssnLevelDeltaConnected);
-    } else {
+    }
+    else
         WIFI_LOG_DEBUG("Trying to set same value for postAssnLevelDeltaConnected,Ignoring SET operation.\n");
-    }
 
-    if(pstRoamingCtrl.postAssnLevelDeltaDisconnected != pRoamingCtrlCfg->postAssnLevelDeltaDisconnected) {
-        pstRoamingCtrl.postAssnLevelDeltaDisconnected = pRoamingCtrlCfg->postAssnLevelDeltaDisconnected;
+    if (pstRoamingCtrl.postAssnLevelDeltaDisconnected != roaming_controls_ptr->postAssnLevelDeltaDisconnected)
+    {
+        pstRoamingCtrl.postAssnLevelDeltaDisconnected = roaming_controls_ptr->postAssnLevelDeltaDisconnected;
         WIFI_LOG_INFO("Successfully set postAssnLevelDeltaDisconnected to %d\n", pstRoamingCtrl.postAssnLevelDeltaDisconnected);
-    } else {
+    }
+    else
         WIFI_LOG_DEBUG("Trying to set same value for postAssnLevelDeltaDisconnected,Ignoring SET operation.\n");
-    }
 
-    if(pstRoamingCtrl.postAssnSelfSteerThreshold != pRoamingCtrlCfg->postAssnSelfSteerThreshold && wifi_is_valid_threshold(pRoamingCtrlCfg->postAssnSelfSteerThreshold)) {
-        pstRoamingCtrl.postAssnSelfSteerThreshold = pRoamingCtrlCfg->postAssnSelfSteerThreshold;
-        refreshNeeded = true;
-        WIFI_LOG_INFO("Successfully set postAssnSelfSteerThreshold to %d\n",pstRoamingCtrl.postAssnSelfSteerThreshold);
-    } else if(pstRoamingCtrl.postAssnSelfSteerThreshold == pRoamingCtrlCfg->postAssnSelfSteerThreshold) {
+    if (pstRoamingCtrl.postAssnSelfSteerThreshold == roaming_controls_ptr->postAssnSelfSteerThreshold)
         WIFI_LOG_DEBUG("Trying to set same value for postAssnSelfSteerThreshold,Ignoring SET operation.\n");
-    } else {
-        WIFI_LOG_ERROR("Failed to set postAssnSelfSteerThreshold, Invalid Value = %d.\n",pRoamingCtrlCfg->postAssnSelfSteerThreshold);
+    else if (!wifi_is_valid_threshold(roaming_controls_ptr->postAssnSelfSteerThreshold))
+        WIFI_LOG_ERROR("Failed to set postAssnSelfSteerThreshold, Invalid Value = %d.\n", roaming_controls_ptr->postAssnSelfSteerThreshold);
+    else
+    {
+        pstRoamingCtrl.postAssnSelfSteerThreshold = roaming_controls_ptr->postAssnSelfSteerThreshold;
+        refreshNeeded = true;
+        WIFI_LOG_INFO("Successfully set postAssnSelfSteerThreshold to %d\n", pstRoamingCtrl.postAssnSelfSteerThreshold);
     }
 
-    if(pstRoamingCtrl.postAssnSelfSteerTimeframe != pRoamingCtrlCfg->postAssnSelfSteerTimeframe && pRoamingCtrlCfg->postAssnSelfSteerTimeframe >= 0) {
-        pstRoamingCtrl.postAssnSelfSteerTimeframe = pRoamingCtrlCfg->postAssnSelfSteerTimeframe;
+    if (roaming_controls_ptr->postAssnSelfSteerTimeframe < 0)
+         WIFI_LOG_ERROR("Failed to set postAssnSelfSteerTimeframe, Invalid Value = %d.\n", roaming_controls_ptr->postAssnSelfSteerTimeframe);
+    else if (pstRoamingCtrl.postAssnSelfSteerTimeframe != roaming_controls_ptr->postAssnSelfSteerTimeframe)
+    {
+        pstRoamingCtrl.postAssnSelfSteerTimeframe = roaming_controls_ptr->postAssnSelfSteerTimeframe;
         postAssocBackOffTime = pstRoamingCtrl.postAssnBackOffTime; // Timer changed, Refresh backoff
         backOffRefreshed = 1;
         WIFI_LOG_INFO("Successfully set postAssnSelfSteerTimeframe to %d\n", pstRoamingCtrl.postAssnSelfSteerTimeframe);
-    } else if(pRoamingCtrlCfg->postAssnSelfSteerTimeframe < 0 ) {
-         WIFI_LOG_ERROR("Failed to set postAssnSelfSteerTimeframe, Invalid Value = %d.\n",pRoamingCtrlCfg->postAssnSelfSteerTimeframe);
     }
 
-    if(pstRoamingCtrl.postAssnBackOffTime != pRoamingCtrlCfg->postAssnBackOffTime) {
-        pstRoamingCtrl.postAssnBackOffTime = pRoamingCtrlCfg->postAssnBackOffTime;
+    if (pstRoamingCtrl.postAssnBackOffTime != roaming_controls_ptr->postAssnBackOffTime)
+    {
+        pstRoamingCtrl.postAssnBackOffTime = roaming_controls_ptr->postAssnBackOffTime;
         postAssocBackOffTime = pstRoamingCtrl.postAssnBackOffTime;
         backOffRefreshed = 1;
         WIFI_LOG_INFO("Successfully set postAssnBackOffTime to %d\n", pstRoamingCtrl.postAssnBackOffTime);
-    } else {
-        WIFI_LOG_DEBUG("Trying to set same value for postAssnBackOffTime,Ignoring SET operation.\n");
     }
+    else
+        WIFI_LOG_DEBUG("Trying to set same value for postAssnBackOffTime,Ignoring SET operation.\n");
 
-    if(pstRoamingCtrl.postAssnAPctrlThreshold != pRoamingCtrlCfg->postAssnAPctrlThreshold && wifi_is_valid_threshold(pRoamingCtrlCfg->postAssnAPctrlThreshold)) {
-        pstRoamingCtrl.postAssnAPctrlThreshold = pRoamingCtrlCfg->postAssnAPctrlThreshold;
+    if (pstRoamingCtrl.postAssnAPctrlThreshold == roaming_controls_ptr->postAssnAPctrlThreshold)
+        WIFI_LOG_DEBUG("Trying to set same value for postAssnAPctrlThreshold,Ignoring SET operation.\n");
+    else if (!wifi_is_valid_threshold(roaming_controls_ptr->postAssnAPctrlThreshold))
+        WIFI_LOG_ERROR("Failed to set postAssnAPctrlThreshold, Invalid Value = %d.\n", roaming_controls_ptr->postAssnAPctrlThreshold);
+    else
+    {
+        pstRoamingCtrl.postAssnAPctrlThreshold = roaming_controls_ptr->postAssnAPctrlThreshold;
         refreshNeeded = true;
         WIFI_LOG_INFO("Successfully set postAssnAPctrlThreshold to %d\n", pstRoamingCtrl.postAssnAPctrlThreshold);
-    } else if(pstRoamingCtrl.postAssnAPctrlThreshold == pRoamingCtrlCfg->postAssnAPctrlThreshold) {
-        WIFI_LOG_DEBUG("Trying to set same value for postAssnAPctrlThreshold,Ignoring SET operation.\n");
-    } else {
-        WIFI_LOG_ERROR("Failed to set postAssnAPctrlThreshold, Invalid Value = %d.\n",pRoamingCtrlCfg->postAssnAPctrlThreshold);
     }
 
-    if(pstRoamingCtrl.postAssnAPctrlTimeframe != pRoamingCtrlCfg->postAssnAPctrlTimeframe && pRoamingCtrlCfg->postAssnAPctrlTimeframe >= 0) {
-        pstRoamingCtrl.postAssnAPctrlTimeframe = pRoamingCtrlCfg->postAssnAPctrlTimeframe;
+    if (pstRoamingCtrl.postAssnAPctrlTimeframe == roaming_controls_ptr->postAssnAPctrlTimeframe)
+        WIFI_LOG_DEBUG("Trying to set same value for postAssnAPctrlTimeframe,Ignoring SET operation.\n");
+    else if (roaming_controls_ptr->postAssnAPctrlTimeframe < 0)
+        WIFI_LOG_ERROR("Failed to set postAssnAPctrlTimeframe, Invalid Value = %d.\n", roaming_controls_ptr->postAssnAPctrlTimeframe);
+    else
+    {
+        pstRoamingCtrl.postAssnAPctrlTimeframe = roaming_controls_ptr->postAssnAPctrlTimeframe;
         postAssocBackOffTime = pstRoamingCtrl.postAssnBackOffTime; // Timer changed, Refresh backoff
         backOffRefreshed = 1;
         WIFI_LOG_INFO("Successfully set postAssnAPctrlTimeframe to %d\n", pstRoamingCtrl.postAssnAPctrlTimeframe);
-    } else if(pstRoamingCtrl.postAssnAPctrlTimeframe == pRoamingCtrlCfg->postAssnAPctrlTimeframe){
-        WIFI_LOG_DEBUG("Trying to set same value for postAssnAPctrlTimeframe,Ignoring SET operation.\n");
-    } else {
-       WIFI_LOG_ERROR("Failed to set postAssnAPctrlTimeframe, Invalid Value = %d.\n",pRoamingCtrlCfg->postAssnAPctrlTimeframe);
     }
 
     // Refresh Signal monitor if  threshold or roaming mode is changed
-    if((pstRoamingCtrl.roamingEnable == true) && (refreshNeeded == true)) {
-       if(cur_roaming_mode == WIFI_HAL_ROAMING_MODE_SELF_STEERING ) {
-            // Enable signal monitor if Roaming is enabled, Also reset BackOff
-            wifi_set_signal_monitor(pstRoamingCtrl.postAssnSelfSteerThreshold);
-        } else if(cur_roaming_mode == WIFI_HAL_ROAMING_MODE_AP_STEERING) {
+    if ((pstRoamingCtrl.roamingEnable == true) && (refreshNeeded == true))
+    {
+        if (cur_roaming_mode == WIFI_HAL_ROAMING_MODE_SELF_STEERING )
+            wifi_set_signal_monitor(pstRoamingCtrl.postAssnSelfSteerThreshold); // Enable signal monitor if Roaming is enabled, Also reset BackOff
+        else if (cur_roaming_mode == WIFI_HAL_ROAMING_MODE_AP_STEERING)
             wifi_set_signal_monitor(pstRoamingCtrl.postAssnAPctrlThreshold);
-        }
-    } else if((pstRoamingCtrl.roamingEnable == false) &&  (refreshNeeded == true)) {
+    }
+    else if ((pstRoamingCtrl.roamingEnable == false) &&  (refreshNeeded == true))
+    {
         // Disable Signal Monitor
         pthread_mutex_lock(&wpa_sup_lock);
         wpaCtrlSendCmd("SIGNAL_MONITOR");
         pthread_mutex_unlock(&wpa_sup_lock);
         // Disable if any in progress Roaming
-        if( cur_roaming_state == WIFI_HAL_ROAM_STATE_THRESHOLD_TIMER_STARTED) {
+        if ( cur_roaming_state == WIFI_HAL_ROAM_STATE_THRESHOLD_TIMER_STARTED)
+        {
             postAssocBackOffTime = pstRoamingCtrl.postAssnBackOffTime; // Roaming Disabled, Refresh backoff
             backOffRefreshed = 1;
             pthread_cond_signal(&cond);
-         }
-    }
-
-    // Save to persistent storage 
-    status = persist_roaming_config(&pstRoamingCtrl);
-    if(status != RETURN_OK) 
-        WIFI_LOG_ERROR("Failed to save roaming Configuration.! \n");
-    return status;
-}   
-
-int persist_roaming_config(wifi_roamingCtrl_t* pRoamingCtrl_data)
-{
-    cJSON *pRoamingCtrl_Json_Data = NULL;
-    int retValue = 0;
-    
-    if (pRoamingCtrl_data != NULL) {
-        pRoamingCtrl_Json_Data = cJSON_CreateObject();
-        if(!pRoamingCtrl_Json_Data) {
-            WIFI_LOG_ERROR("Failed to create JSON object \n");
-            return RETURN_ERR;
         }
-
-        cJSON_AddNumberToObject(pRoamingCtrl_Json_Data, "roamingEnable", pRoamingCtrl_data->roamingEnable);
-        cJSON_AddNumberToObject(pRoamingCtrl_Json_Data, "preassnBestThreshold", pRoamingCtrl_data->preassnBestThreshold);
-        cJSON_AddNumberToObject(pRoamingCtrl_Json_Data, "preassnBestDelta", pRoamingCtrl_data->preassnBestDelta);
-
-        cJSON_AddNumberToObject(pRoamingCtrl_Json_Data, "selfSteerOverride", pRoamingCtrl_data->selfSteerOverride);
-        cJSON_AddNumberToObject(pRoamingCtrl_Json_Data, "postAssnLevelDeltaConnected", pRoamingCtrl_data->postAssnLevelDeltaConnected);
-        cJSON_AddNumberToObject(pRoamingCtrl_Json_Data, "postAssnLevelDeltaDisconnected", pRoamingCtrl_data->postAssnLevelDeltaDisconnected);
-        cJSON_AddNumberToObject(pRoamingCtrl_Json_Data, "postAssnSelfSteerThreshold", pRoamingCtrl_data->postAssnSelfSteerThreshold);
-        cJSON_AddNumberToObject(pRoamingCtrl_Json_Data, "postAssnSelfSteerTimeframe", pRoamingCtrl_data->postAssnSelfSteerTimeframe);
-        cJSON_AddNumberToObject(pRoamingCtrl_Json_Data, "postAssnBackOffTime", pRoamingCtrl_data->postAssnBackOffTime);
-
-        cJSON_AddNumberToObject(pRoamingCtrl_Json_Data, "postAssnAPctrlThreshold", pRoamingCtrl_data->postAssnAPctrlThreshold);
-        cJSON_AddNumberToObject(pRoamingCtrl_Json_Data, "postAssnAPctrlTimeframe", pRoamingCtrl_data->postAssnAPctrlTimeframe);
-        cJSON_AddNumberToObject(pRoamingCtrl_Json_Data, "80211kvrEnable", pRoamingCtrl_data->roam80211kvrEnable);
-
-        if( writeToPersistentFile(WIFI_ROAMING_CONFIG_FILE , pRoamingCtrl_Json_Data) != 0)
-            retValue = -1;
-        cJSON_Delete(pRoamingCtrl_Json_Data);
-    } else {
-       retValue = -1;
-       WIFI_LOG_ERROR("Input config is NULL, failed to save roaming config \n");
     }
-    return retValue;
+
+    return RETURN_OK;
 }
-int wifi_getRoamingControl(INT ssidIndex, wifi_roamingCtrl_t *pRoamingCtrlCfg)
+
+static int roaming_controls_sanitize (wifi_roamingCtrl_t *roaming_controls_ptr)
 {
-    char* ptr = NULL;
-    int retStatus = RETURN_OK;
-
-    WIFI_LOG_DEBUG("Entering ... (%s) \n",__FUNCTION__);
-
-    if(pRoamingCtrlCfg == NULL) {
-        WIFI_LOG_ERROR("Input Stats is NULL \n");
+    if (NULL == roaming_controls_ptr)
+    {
+        WIFI_LOG_ERROR("NULL input \n");
         return RETURN_ERR;
     }
-    memcpy(pRoamingCtrlCfg,&pstRoamingCtrl,sizeof(wifi_roamingCtrl_t));
-    // TODO :- Optimize Get Operation, Returning Global is Sufficient . ?
-    pthread_mutex_lock(&wpa_sup_lock);
-    retStatus = wpaCtrlSendCmd("GET roaming_controls");
-    if(retStatus == 0)
+    if (!wifi_is_valid_threshold(roaming_controls_ptr->preassnBestThreshold))
     {
-        ptr = getValue(return_buf, "roaming_enable");
-        if (ptr == NULL) {
-            WIFI_LOG_ERROR("Failure in getting roaming_enable. \n");
-            retStatus = RETURN_ERR;
-            goto exit_err;
-        }
-        else {
-            pRoamingCtrlCfg->roamingEnable = strtol(ptr,NULL,10);
-            WIFI_LOG_DEBUG("[%s] Roaming Enable = %d\n",__FUNCTION__,pRoamingCtrlCfg->roamingEnable);
-        }
-        ptr = ptr + strlen(ptr) + 1;
-        ptr = getValue(ptr, "pre_assn_best_threshold_level");
-        if (ptr == NULL) {
-            WIFI_LOG_ERROR("Failure in getting pre_assn_best_threshold_level. \n");
-            retStatus = RETURN_ERR;
-            goto exit_err;
-        }
-        else {
-            pRoamingCtrlCfg->preassnBestThreshold = strtol(ptr,NULL,10);
-            WIFI_LOG_DEBUG("[%s] preassnBestThreshold  = %d\n",__FUNCTION__,pRoamingCtrlCfg->preassnBestThreshold);
-        }
-        ptr = ptr + strlen(ptr) + 1;
-        ptr = getValue(ptr, "pre_assn_best_delta_level");
-        if (ptr == NULL) {
-            WIFI_LOG_ERROR("Failure in getting pre_assn_best_delta_level. \n");
-            retStatus = RETURN_ERR;
-            goto exit_err;
-        }
-        else {
-            pRoamingCtrlCfg->preassnBestDelta = strtol(ptr,NULL,10);
-            WIFI_LOG_DEBUG("[%s] preassnBestDelta = %d\n",__FUNCTION__,pRoamingCtrlCfg->preassnBestDelta);
-        }
-        ptr = ptr + strlen(ptr) + 1;
-        ptr = getValue(ptr, "kvr_enable");
-        if (ptr == NULL) {
-            // kvr_enable is not a mandatory param, in xi5 this param will not be available , hence don't return failure.
-            WIFI_LOG_ERROR("Failure in getting kvr_enable. \n"); 
-        } else {
-            pRoamingCtrlCfg->roam80211kvrEnable = strtol(ptr,NULL,10);
-            WIFI_LOG_DEBUG("[%s] roam80211kvrEnable = %d\n",__FUNCTION__,pRoamingCtrlCfg->roam80211kvrEnable);
-        }
-
-    } else {
-        WIFI_LOG_ERROR("GET ROAMING_CONTROLS failed , Status = %d \n",retStatus);
-        retStatus = RETURN_ERR;
+        WIFI_LOG_ERROR("Invalid value = %d for pre_assn_best_threshold_level \n", roaming_controls_ptr->preassnBestThreshold);
+        return RETURN_ERR;
     }
-exit_err:
-    pthread_mutex_unlock(&wpa_sup_lock);
-    return retStatus;
+    if (!wifi_is_valid_threshold(roaming_controls_ptr->postAssnSelfSteerThreshold))
+    {
+        WIFI_LOG_ERROR("Invalid Value = %d for postAssnSelfSteerThreshold. Using current value = %d\n",
+                roaming_controls_ptr->postAssnSelfSteerThreshold, pstRoamingCtrl.postAssnSelfSteerThreshold);
+        roaming_controls_ptr->postAssnSelfSteerThreshold = pstRoamingCtrl.postAssnSelfSteerThreshold;
+    }
+    if (roaming_controls_ptr->postAssnSelfSteerTimeframe < 0)
+    {
+        WIFI_LOG_ERROR("Invalid Value = %d for postAssnSelfSteerTimeframe. Using current value = %d\n",
+                roaming_controls_ptr->postAssnSelfSteerTimeframe, pstRoamingCtrl.postAssnSelfSteerTimeframe);
+        roaming_controls_ptr->postAssnSelfSteerTimeframe = pstRoamingCtrl.postAssnSelfSteerTimeframe;
+    }
+    if (!wifi_is_valid_threshold(roaming_controls_ptr->postAssnAPctrlThreshold))
+    {
+        WIFI_LOG_ERROR("Invalid Value = %d for postAssnAPctrlThreshold. Using current value = %d\n",
+                roaming_controls_ptr->postAssnAPctrlThreshold, pstRoamingCtrl.postAssnAPctrlThreshold);
+        roaming_controls_ptr->postAssnAPctrlThreshold = pstRoamingCtrl.postAssnAPctrlThreshold;
+    }
+    if (roaming_controls_ptr->postAssnAPctrlTimeframe < 0)
+    {
+        WIFI_LOG_ERROR("Invalid Value = %d for postAssnAPctrlTimeframe. Using current value = %d\n",
+                roaming_controls_ptr->postAssnAPctrlTimeframe, pstRoamingCtrl.postAssnAPctrlTimeframe);
+        roaming_controls_ptr->postAssnAPctrlTimeframe = pstRoamingCtrl.postAssnAPctrlTimeframe;
+    }
+    return RETURN_OK;
 }
 
-char* readPersistentFile(char *fileName)
+static char* file_read(const char *fileName)
 {
     FILE *fp = NULL;
     char *fileContent = NULL;
-    if( 0 == access(fileName, F_OK) )
+    int ch_count = 0;
+    if (NULL == (fp = fopen(fileName, "r")))
     {
-        fp = fopen(fileName, "r");
-        if (fp == NULL)
-        {
-            WIFI_LOG_ERROR("Failed to open persistent file. !\n ");
-        }
-        else
-        {
-            int ch_count = 0;
-            fseek(fp, 0, SEEK_END);
-            ch_count = ftell(fp);
-            fseek(fp, 0, SEEK_SET);
-            fileContent = (char *) malloc(sizeof(char) * (ch_count + 1));
-            if(fileContent == NULL) {
-                WIFI_LOG_ERROR("Failed to allocate memory, readPersistentFile failed.\n ");
-                fclose(fp);
-                return fileContent;
-            }
-            fread(fileContent, 1, ch_count,fp);
-            fileContent[ch_count] ='\0';
-            fclose(fp);
-        }
+        WIFI_LOG_ERROR("Error opening %s for read, error = %s !\n", fileName, strerror(errno));
+        return NULL;
     }
+    fseek(fp, 0, SEEK_END);
+    ch_count = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    if (NULL == (fileContent = (char *) malloc(sizeof(char) * (ch_count + 1))))
+        WIFI_LOG_ERROR("Failed to allocate memory, readFile failed.\n ");
     else
     {
-        WIFI_LOG_ERROR("Missing persistent file!\n ");
+        fread(fileContent, 1, ch_count,fp);
+        fileContent[ch_count] ='\0';
     }
+    fclose(fp);
     return fileContent;
 }
-int writeToPersistentFile (char* fileName, cJSON* pRoaming_Data)
+
+static int file_write (const char *fileName, const char *fileContent)
 {
-    FILE *fp = NULL;
-    fp = fopen(fileName, "w");
-    if (fp == NULL)
+    FILE *fp;
+    if (NULL == (fp = fopen(fileName, "w")))
     {
-        WIFI_LOG_ERROR("Failed to open persistent file. !\n ");
+        WIFI_LOG_ERROR("Error opening %s for write, error = %s !\n", fileName, strerror(errno));
         return -1;
+    }
+    if (fileContent != NULL)
+        fprintf(fp, "%s", fileContent);
+    WIFI_LOG_DEBUG("Write %s done\n", fileName);
+    fclose(fp);
+    return 0;
+}
+
+static int roaming_controls_load(wifi_roamingCtrl_t *roaming_controls_ptr)
+{
+    WIFI_LOG_INFO("Reading %s\n", WIFI_ROAMING_CONFIG_FILE);
+
+    char *roaming_config_json_string = file_read(WIFI_ROAMING_CONFIG_FILE);
+    if (NULL == roaming_config_json_string)
+    {
+        WIFI_LOG_ERROR("Failed to read %s !\n", WIFI_ROAMING_CONFIG_FILE);
+        return RETURN_ERR;
+    }
+
+    cJSON *cjson_roaming_config = cJSON_Parse(roaming_config_json_string);
+    free(roaming_config_json_string);
+    if (NULL == cjson_roaming_config)
+    {
+        WIFI_LOG_ERROR("Failed to parse %s !\n", WIFI_ROAMING_CONFIG_FILE);
+        return RETURN_ERR;
+    }
+
+    cJSON *cjson_roamingEnable = cJSON_GetObjectItem(cjson_roaming_config, "roamingEnable");
+    cJSON *cjson_preassnBestThreshold = cJSON_GetObjectItem(cjson_roaming_config, "preassnBestThreshold");
+    cJSON *cjson_preassnBestDelta = cJSON_GetObjectItem(cjson_roaming_config, "preassnBestDelta");
+    cJSON *cjson_selfSteerOverride = cJSON_GetObjectItem(cjson_roaming_config, "selfSteerOverride");
+    cJSON *cjson_postAssnLevelDeltaConnected = cJSON_GetObjectItem(cjson_roaming_config, "postAssnLevelDeltaConnected");
+    cJSON *cjson_postAssnSelfSteerThreshold = cJSON_GetObjectItem(cjson_roaming_config, "postAssnSelfSteerThreshold");
+    cJSON *cjson_postAssnSelfSteerTimeframe = cJSON_GetObjectItem(cjson_roaming_config, "postAssnSelfSteerTimeframe");
+    cJSON *cjson_postAssnBackOffTime = cJSON_GetObjectItem(cjson_roaming_config, "postAssnBackOffTime");
+    cJSON *cjson_postAssnLevelDeltaDisconnected = cJSON_GetObjectItem(cjson_roaming_config, "postAssnLevelDeltaDisconnected");
+    cJSON *cjson_postAssnAPctrlThreshold = cJSON_GetObjectItem(cjson_roaming_config, "postAssnAPctrlThreshold");
+    cJSON *cjson_postAssnAPctrlTimeframe = cJSON_GetObjectItem(cjson_roaming_config, "postAssnAPctrlTimeframe");
+    cJSON *cjson_80211kvrEnable = cJSON_GetObjectItem(cjson_roaming_config, "80211kvrEnable");
+
+    if (!cjson_roamingEnable || !cjson_preassnBestThreshold || !cjson_preassnBestDelta)
+    {
+        WIFI_LOG_ERROR("Corrupted roaming values, Unable to load initial configs from %s !\n", WIFI_ROAMING_CONFIG_FILE);
+        return RETURN_ERR;
+    }
+
+    roaming_controls_ptr->roamingEnable = cjson_roamingEnable->valueint;
+    roaming_controls_ptr->preassnBestThreshold = cjson_preassnBestThreshold->valueint;
+    roaming_controls_ptr->preassnBestDelta = cjson_preassnBestDelta->valueint;
+
+    if (cjson_selfSteerOverride)
+        roaming_controls_ptr->selfSteerOverride = cjson_selfSteerOverride->valueint;
+    if (cjson_postAssnLevelDeltaConnected)
+        roaming_controls_ptr->postAssnLevelDeltaConnected = cjson_postAssnLevelDeltaConnected->valueint;
+    if (cjson_postAssnSelfSteerThreshold)
+        roaming_controls_ptr->postAssnSelfSteerThreshold = cjson_postAssnSelfSteerThreshold->valueint;
+    if (cjson_postAssnSelfSteerTimeframe)
+        roaming_controls_ptr->postAssnSelfSteerTimeframe = cjson_postAssnSelfSteerTimeframe->valueint;
+    if (cjson_postAssnBackOffTime)
+        roaming_controls_ptr->postAssnBackOffTime = cjson_postAssnBackOffTime->valueint;
+    if (cjson_postAssnLevelDeltaDisconnected)
+        roaming_controls_ptr->postAssnLevelDeltaDisconnected = cjson_postAssnLevelDeltaDisconnected->valueint;
+    if (cjson_postAssnAPctrlThreshold)
+        roaming_controls_ptr->postAssnAPctrlThreshold = cjson_postAssnAPctrlThreshold->valueint;
+    if (cjson_postAssnAPctrlTimeframe)
+        roaming_controls_ptr->postAssnAPctrlTimeframe = cjson_postAssnAPctrlTimeframe->valueint;
+    if (cjson_80211kvrEnable)
+        roaming_controls_ptr->roam80211kvrEnable = cjson_80211kvrEnable->valueint;
+
+    cJSON_Delete(cjson_roaming_config);
+
+    return RETURN_OK;
+}
+
+static int roaming_controls_save(wifi_roamingCtrl_t *roaming_controls_ptr)
+{
+    WIFI_LOG_INFO("Writing %s\n", WIFI_ROAMING_CONFIG_FILE);
+
+    int retValue = RETURN_ERR;
+
+    if (roaming_controls_ptr == NULL)
+    {
+        WIFI_LOG_ERROR("Input config is NULL, failed to save roaming config \n");
+        return retValue;
+    }
+
+    cJSON *cjson_roaming_config = cJSON_CreateObject();
+    if (!cjson_roaming_config)
+    {
+        WIFI_LOG_ERROR("Failed to create JSON object \n");
+        return retValue;
+    }
+
+    cJSON_AddNumberToObject(cjson_roaming_config, "roamingEnable", roaming_controls_ptr->roamingEnable);
+    cJSON_AddNumberToObject(cjson_roaming_config, "preassnBestThreshold", roaming_controls_ptr->preassnBestThreshold);
+    cJSON_AddNumberToObject(cjson_roaming_config, "preassnBestDelta", roaming_controls_ptr->preassnBestDelta);
+
+    cJSON_AddNumberToObject(cjson_roaming_config, "selfSteerOverride", roaming_controls_ptr->selfSteerOverride);
+    cJSON_AddNumberToObject(cjson_roaming_config, "postAssnLevelDeltaConnected", roaming_controls_ptr->postAssnLevelDeltaConnected);
+    cJSON_AddNumberToObject(cjson_roaming_config, "postAssnLevelDeltaDisconnected", roaming_controls_ptr->postAssnLevelDeltaDisconnected);
+    cJSON_AddNumberToObject(cjson_roaming_config, "postAssnSelfSteerThreshold", roaming_controls_ptr->postAssnSelfSteerThreshold);
+    cJSON_AddNumberToObject(cjson_roaming_config, "postAssnSelfSteerTimeframe", roaming_controls_ptr->postAssnSelfSteerTimeframe);
+    cJSON_AddNumberToObject(cjson_roaming_config, "postAssnBackOffTime", roaming_controls_ptr->postAssnBackOffTime);
+
+    cJSON_AddNumberToObject(cjson_roaming_config, "postAssnAPctrlThreshold", roaming_controls_ptr->postAssnAPctrlThreshold);
+    cJSON_AddNumberToObject(cjson_roaming_config, "postAssnAPctrlTimeframe", roaming_controls_ptr->postAssnAPctrlTimeframe);
+    cJSON_AddNumberToObject(cjson_roaming_config, "80211kvrEnable", roaming_controls_ptr->roam80211kvrEnable);
+
+    char* roaming_config_json_string = cJSON_Print(cjson_roaming_config);
+    if (NULL == roaming_config_json_string)
+        WIFI_LOG_ERROR("Failed to format Json to string. !\n ");
+    else
+    {
+        if (file_write(WIFI_ROAMING_CONFIG_FILE, roaming_config_json_string) == 0)
+            retValue = RETURN_OK;
+        cJSON_free(roaming_config_json_string);
+    }
+
+    cJSON_Delete(cjson_roaming_config);
+
+    return retValue;
+}
+
+int wifi_getRoamingControl(INT ssidIndex, wifi_roamingCtrl_t *roaming_controls_ptr)
+{
+    WIFI_LOG_DEBUG("Entering ... (%s) \n",__FUNCTION__);
+
+    if (roaming_controls_ptr == NULL)
+    {
+        WIFI_LOG_ERROR("NULL input \n");
+        return RETURN_ERR;
+    }
+
+    int retStatus = roaming_controls_load(roaming_controls_ptr);
+    WIFI_LOG_DEBUG("[%s] retStatus = %d\n",__FUNCTION__, retStatus);
+    return retStatus;
+}
+
+int wifi_setRoamingControl (int ssidIndex, wifi_roamingCtrl_t *roaming_controls_ptr)
+{
+    if (RETURN_OK == wifi_getWpaSupplicantStatus())
+    {
+        if (RETURN_OK == roaming_controls_apply(roaming_controls_ptr) && RETURN_OK == roaming_controls_save(&pstRoamingCtrl))
+            return RETURN_OK;
     }
     else
     {
-        char* fileContent = cJSON_Print(pRoaming_Data);
-        if(fileContent != NULL) {
-            fprintf(fp, "%s", fileContent);
-            free(fileContent);
-            WIFI_LOG_DEBUG("Persistent file saved successfully.\n ");
-        } else {
-            WIFI_LOG_ERROR("Failed to format Json to string. !\n ");
-        }
-        fclose(fp);
+        if (RETURN_OK == roaming_controls_sanitize(roaming_controls_ptr) && RETURN_OK == roaming_controls_save(roaming_controls_ptr))
+            return RETURN_OK;
     }
-    return 0;
+    return RETURN_ERR;
 }
+
 int initialize_roaming_config()
 {
-    char *pRoamingCtrl_data_file_content = NULL;
-    int retValue = 0;
-    int ssidIndex = 0;
-    wifi_roamingCtrl_t pRoamingCtrl_data;
-    cJSON *pRoamingCtrl_json = NULL;
+    wifi_roamingCtrl_t roaming_controls;
 
-    memset(&pRoamingCtrl_data,0,sizeof(wifi_roamingCtrl_t));
-    memset(&pstRoamingCtrl,0,sizeof(wifi_roamingCtrl_t));
+    memset(&pstRoamingCtrl, 0, sizeof(wifi_roamingCtrl_t));
 
     // Initialize default values
-    pRoamingCtrl_data.roamingEnable = WIFI_DEFAULT_ROAMING_ENABLE;
-    pRoamingCtrl_data.preassnBestThreshold = WIFI_DEFAULT_PRE_ASSN_BEST_THRLD;
-    pRoamingCtrl_data.preassnBestDelta = WIFI_DEFAULT_PRE_ASSN_BEST_DELTA;
-    pRoamingCtrl_data.selfSteerOverride = WIFI_DEFAULT_SELF_STEER_OVERRIDE_ENABLE;
-    pRoamingCtrl_data.postAssnLevelDeltaConnected = WIFI_DEFAULT_BEST_DELTA_CONNECTED;
-    pRoamingCtrl_data.postAssnSelfSteerThreshold = WIFI_DEFAULT_POST_ASSN_SELF_STEER_THRESHOLD;
-    pRoamingCtrl_data.postAssnSelfSteerTimeframe = WIFI_DEFAULT_POST_ASSN_SELF_STEER_TIMEFRAME;
-    pRoamingCtrl_data.postAssnBackOffTime = WIFI_DEFAULT_POST_ASSN_BACKOFF_TIME;
-    pRoamingCtrl_data.postAssnLevelDeltaDisconnected = WIFI_DEFAULT_BEST_DELTA_DISCONNECTED; 
-    pRoamingCtrl_data.postAssnAPctrlThreshold = WIFI_DEFAULT_AP_CONTROL_THRESHOLD;
-    pRoamingCtrl_data.postAssnAPctrlTimeframe = WIFI_DEFAULT_AP_CONTROL_TIMEFRAME;
-    pRoamingCtrl_data.roam80211kvrEnable = false; 
+    memset(&roaming_controls, 0, sizeof(wifi_roamingCtrl_t));
+    roaming_controls.roamingEnable = WIFI_DEFAULT_ROAMING_ENABLE;
+    roaming_controls.preassnBestThreshold = WIFI_DEFAULT_PRE_ASSN_BEST_THRLD;
+    roaming_controls.preassnBestDelta = WIFI_DEFAULT_PRE_ASSN_BEST_DELTA;
+    roaming_controls.selfSteerOverride = WIFI_DEFAULT_SELF_STEER_OVERRIDE_ENABLE;
+    roaming_controls.postAssnLevelDeltaConnected = WIFI_DEFAULT_BEST_DELTA_CONNECTED;
+    roaming_controls.postAssnSelfSteerThreshold = WIFI_DEFAULT_POST_ASSN_SELF_STEER_THRESHOLD;
+    roaming_controls.postAssnSelfSteerTimeframe = WIFI_DEFAULT_POST_ASSN_SELF_STEER_TIMEFRAME;
+    roaming_controls.postAssnBackOffTime = WIFI_DEFAULT_POST_ASSN_BACKOFF_TIME;
+    roaming_controls.postAssnLevelDeltaDisconnected = WIFI_DEFAULT_BEST_DELTA_DISCONNECTED;
+    roaming_controls.postAssnAPctrlThreshold = WIFI_DEFAULT_AP_CONTROL_THRESHOLD;
+    roaming_controls.postAssnAPctrlTimeframe = WIFI_DEFAULT_AP_CONTROL_TIMEFRAME;
+    roaming_controls.roam80211kvrEnable = false;
 
-    pRoamingCtrl_data_file_content = readPersistentFile(WIFI_ROAMING_CONFIG_FILE);
-    // check if file is empty
-    if(NULL == pRoamingCtrl_data_file_content) {
-        WIFI_LOG_ERROR("Failed to read persistent file. !\n ");
-    }
-    if(pRoamingCtrl_data_file_content) {
-        pRoamingCtrl_json = cJSON_Parse(pRoamingCtrl_data_file_content);
-        free(pRoamingCtrl_data_file_content);
-    }
-     
-    if(NULL == pRoamingCtrl_json) {
-         WIFI_LOG_ERROR("Failed to parse configuration file !\n ");
-    }
-    else {
-        
-        if( !(cJSON_GetObjectItem(pRoamingCtrl_json,"roamingEnable")) || !(cJSON_GetObjectItem(pRoamingCtrl_json,"preassnBestThreshold") || !(cJSON_GetObjectItem(pRoamingCtrl_json,"preassnBestDelta")))) {
-             WIFI_LOG_ERROR("Corrupted roaming values, Unable to load intial configs !\n ");
-        } else {
-            pRoamingCtrl_data.roamingEnable = cJSON_GetObjectItem(pRoamingCtrl_json,"roamingEnable")->valueint;
-            pRoamingCtrl_data.preassnBestThreshold = cJSON_GetObjectItem(pRoamingCtrl_json,"preassnBestThreshold")->valueint;
-            pRoamingCtrl_data.preassnBestDelta = cJSON_GetObjectItem(pRoamingCtrl_json,"preassnBestDelta")->valueint;
-        }
-        if(cJSON_GetObjectItem(pRoamingCtrl_json,"selfSteerOverride")) {
-            pRoamingCtrl_data.selfSteerOverride = cJSON_GetObjectItem(pRoamingCtrl_json,"selfSteerOverride")->valueint;
-        }
-        if(cJSON_GetObjectItem(pRoamingCtrl_json,"postAssnLevelDeltaConnected")) {
-            pRoamingCtrl_data.postAssnLevelDeltaConnected = cJSON_GetObjectItem(pRoamingCtrl_json,"postAssnLevelDeltaConnected")->valueint;
-        } 
-        if(cJSON_GetObjectItem(pRoamingCtrl_json,"postAssnSelfSteerThreshold")) {
-            pRoamingCtrl_data.postAssnSelfSteerThreshold = cJSON_GetObjectItem(pRoamingCtrl_json,"postAssnSelfSteerThreshold")->valueint;
-        }
-        if(cJSON_GetObjectItem(pRoamingCtrl_json,"postAssnSelfSteerTimeframe")) {
-            pRoamingCtrl_data.postAssnSelfSteerTimeframe = cJSON_GetObjectItem(pRoamingCtrl_json,"postAssnSelfSteerTimeframe")->valueint;
-        }
-        if(cJSON_GetObjectItem(pRoamingCtrl_json,"postAssnBackOffTime")) {
-            pRoamingCtrl_data.postAssnBackOffTime = cJSON_GetObjectItem(pRoamingCtrl_json,"postAssnBackOffTime")->valueint;
-        }
-        if(cJSON_GetObjectItem(pRoamingCtrl_json,"postAssnLevelDeltaDisconnected")) {
-            pRoamingCtrl_data.postAssnLevelDeltaDisconnected = cJSON_GetObjectItem(pRoamingCtrl_json,"postAssnLevelDeltaDisconnected")->valueint;
-        }
-        if(cJSON_GetObjectItem(pRoamingCtrl_json,"postAssnAPctrlThreshold")) {
-            pRoamingCtrl_data.postAssnAPctrlThreshold = cJSON_GetObjectItem(pRoamingCtrl_json,"postAssnAPctrlThreshold")->valueint;
-        }
-        if(cJSON_GetObjectItem(pRoamingCtrl_json,"postAssnAPctrlTimeframe")) {
-            pRoamingCtrl_data.postAssnAPctrlTimeframe = cJSON_GetObjectItem(pRoamingCtrl_json,"postAssnAPctrlTimeframe")->valueint;
-        }
-        if(cJSON_GetObjectItem(pRoamingCtrl_json,"80211kvrEnable")) {
-            pRoamingCtrl_data.roam80211kvrEnable = cJSON_GetObjectItem(pRoamingCtrl_json,"80211kvrEnable")->valueint;
-        }
-        cJSON_Delete(pRoamingCtrl_json);
-    }
+    if (RETURN_OK != roaming_controls_load(&roaming_controls))
+        roaming_controls_save(&roaming_controls);
+    roaming_controls_apply(&roaming_controls);
 
-    // Setting Initial Values
-    WIFI_LOG_INFO("Setting Initial Roaming Configuration :- [roamingEnable=%d,preassnBestThreshold=%d,preassnBestDelta=%d,selfSteerOverride=%d,postAssnLevelDeltaConnected=%d,postAssnSelfSteerThreshold=%d,postAssnSelfSteerTimeframe=%d,postAssnBackOffTime=%d,postAssnLevelDeltaDisconnected=%d,postAssnAPcontrolThresholdLevel=%d,postAssnAPcontrolTimeframe=%d,80211kvrEnable=%d]\n",pRoamingCtrl_data.roamingEnable,pRoamingCtrl_data.preassnBestThreshold,pRoamingCtrl_data.preassnBestDelta,pRoamingCtrl_data.selfSteerOverride,pRoamingCtrl_data.postAssnLevelDeltaConnected,pRoamingCtrl_data.postAssnSelfSteerThreshold,pRoamingCtrl_data.postAssnSelfSteerTimeframe,pRoamingCtrl_data.postAssnBackOffTime,pRoamingCtrl_data.postAssnLevelDeltaDisconnected,pRoamingCtrl_data.postAssnAPctrlThreshold,pRoamingCtrl_data.postAssnAPctrlTimeframe,pRoamingCtrl_data.roam80211kvrEnable);
-
-    wifi_setRoamingControl(ssidIndex,&pRoamingCtrl_data); 
     return RETURN_OK;
 }
+
 #endif
+
 int get_wifi_self_steer_matching_bss_list(const char* ssid_to_find,wifi_neighbor_ap_t neighborAPList[], int timeout)
 {
     char tmpBuff[RETURN_BUF_LENGTH];
