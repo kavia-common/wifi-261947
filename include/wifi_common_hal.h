@@ -1653,5 +1653,16 @@ INT wifi_getDualBandSupport();
  *
  */
 INT wifi_waitForScanResults(void);
+
+/**
+ * @brief Get WIFI state 
+ *
+ * @return The status of the operation.
+ * @retval RETURN_OK if successful.
+ * @retval RETURN_ERR if any error is detected.
+ *
+ */
+INT wifi_getWifiStatus(CHAR *output_string);
+
 /** @} */
 #endif

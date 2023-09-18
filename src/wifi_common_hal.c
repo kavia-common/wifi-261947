@@ -39,6 +39,7 @@
 #define MAX_VERSION_LEN     16          /* Maximum Version Len */
 #define BUFF_LEN_1024       1024
 #define BUFF_LEN_64         64
+#define CLI_LEN             512
 extern BOOL bNoAutoScan;
 
 ULONG ssid_number_of_entries = 0;
@@ -685,7 +686,7 @@ void wifi_getStats(INT radioIndex, wifi_sta_stats_t *stats)
             goto exit;
         }
         else
-            strcpy(stats->sta_BSSID, bssid);
+            strncpy(stats->sta_BSSID, bssid,sizeof(stats->sta_BSSID)-1);
         ptr = bssid + strlen(bssid) + 1;
         ssid = getValue(ptr, "ssid");
         if (ssid == NULL)
@@ -1849,6 +1850,44 @@ INT wifi_getRadioStatus(INT radioIndex, CHAR *output_string) {
     }
     return ret;
 }
+
+INT wifi_getWifiStatus(CHAR *output_string)
+{
+    int ret = RETURN_ERR;
+    char cli_buff[CLI_LEN];
+    char *ptr = NULL;
+
+    pthread_mutex_lock(&wpa_sup_lock);
+    int status = wpaCtrlSendCmd("STATUS");
+
+    strncpy(cli_buff,return_buf,sizeof(cli_buff));
+    cli_buff[sizeof(cli_buff) - 1] = '\0';
+    pthread_mutex_unlock(&wpa_sup_lock);
+
+    if (status == 0)
+    {
+        ptr = getValue(cli_buff, "wpa_state");
+        if(NULL != ptr)
+        {
+            strncpy(output_string,ptr,CLI_LEN-1);
+            ret = RETURN_OK;
+            WIFI_LOG_INFO(" Wifi  wpa_state: %s \n",output_string);
+        }
+        else
+        {
+            ret = RETURN_ERR;
+            WIFI_LOG_ERROR("Wifi wpa_state is not available \n");
+        }
+    }
+    else
+    {
+        ret = RETURN_ERR;
+        WIFI_LOG_ERROR("wpaCtrlSendCmd  STATUS failed\n");
+    }
+    return ret;
+
+}
+
 
 INT wifi_getRegulatoryDomain(INT radioIndex, CHAR* output_string){
     int ret = RETURN_ERR;
