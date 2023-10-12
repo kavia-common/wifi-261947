@@ -47,6 +47,8 @@ typedef uint8_t u8;
 // added to be able to use wpa_supplicant's 'printf_decode' utility function to decode the SSIDs encoded by wpa_supplicant
 extern size_t printf_decode(u8 *buf, size_t maxlen, const char *str);
 
+#define WIFI_CERT_DISABLE_TIME_CHECK 1   /* Disable time check for TLS authentication */
+
 #define WPA_SUP_TIMEOUT     5000         /* 5 msec */
 #define MAX_SSID_LEN        32           /* Maximum SSID name */
 #define MAX_PASSWORD_LEN    64           /* Maximum password length */
@@ -1439,6 +1441,11 @@ INT wifi_connectEndpoint(INT ssidIndex, CHAR *AP_SSID, wifiSecurityMode_t AP_sec
       wpaCtrlSendCmd(cmd_buf);
 
       wpaCtrlSendCmd("SET_NETWORK 0 eap TLS");
+
+#ifdef WIFI_CERT_DISABLE_TIME_CHECK
+      WIFI_LOG_INFO("Setting tls_disable_time_checks=1\n");
+      wpaCtrlSendCmd("SET_NETWORK 0 phase1 \"tls_disable_time_checks=1\"");
+#endif
   }
   
   WIFI_LOG_INFO("The carootcert:%s\n", carootcert);
