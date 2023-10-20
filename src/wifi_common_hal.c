@@ -953,6 +953,7 @@ INT wifi_getNeighboringWiFiDiagnosticResult(INT radioIndex, wifi_neighbor_ap_t *
     
     WIFI_LOG_INFO("Starting a single scan..\n");
     pthread_mutex_lock(&wpa_sup_lock);
+    wpaCtrlSendCmd("SCAN_LOG_LEVEL default");
     if (cur_scan_state == WIFI_HAL_WPA_SUP_SCAN_STATE_STARTED) {
         WIFI_LOG_INFO("Scan is already in progress, Waiting for the scan results. \n");
     } else {
@@ -1031,6 +1032,7 @@ INT wifi_waitForScanResults(void)
     {
         pthread_mutex_lock(&wpa_sup_lock);
         bNoAutoScan = TRUE;
+        wpaCtrlSendCmd("SCAN_LOG_LEVEL suppressed");
         wpaCtrlSendCmd("BSS_FLUSH 0");
         wpaCtrlSendCmd("SCAN");
 
@@ -1039,6 +1041,7 @@ INT wifi_waitForScanResults(void)
             WIFI_LOG_ERROR("Wpa supplicant scan command returned %s FAILED \n", return_buf);
             cur_scan_state = WIFI_HAL_WPA_SUP_SCAN_STATE_IDLE;
             bNoAutoScan = FALSE;
+            wpaCtrlSendCmd("SCAN_LOG_LEVEL default");
             pthread_mutex_unlock(&wpa_sup_lock);
             return RETURN_ERR;
         }
@@ -1064,6 +1067,7 @@ INT wifi_waitForScanResults(void)
     pthread_mutex_lock(&wpa_sup_lock);
     cur_scan_state = WIFI_HAL_WPA_SUP_SCAN_STATE_IDLE;
     bNoAutoScan = FALSE;
+    wpaCtrlSendCmd("SCAN_LOG_LEVEL default");
     pthread_mutex_unlock(&wpa_sup_lock);
     WIFI_LOG_INFO("Wpa supplicant single scan completed..\n");
     return RETURN_OK;
