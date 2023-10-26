@@ -59,6 +59,7 @@ extern size_t printf_decode(u8 *buf, size_t maxlen, const char *str);
 #define BUFF_LEN_64         64           /* Buffer Length 64*/
 #define MAX_WPS_AP_COUNT    5            /* Max number of PBC enabled Access Points */
 #define WPS_CON_TIMEOUT     120          /* WPS connection timeout */
+#define WPS_CONFIG_METHODS_BUFFER_SIZE 256      /*WPS config methods buffer size*/
 
 #define MAX_NEIGHBOR_LIMIT  32            /* Max number of APs in neighbor report */
 #ifdef WIFI_CLIENT_ROAMING
@@ -220,6 +221,7 @@ void start_wifi_signal_monitor_timer(void *arg);
 
 char ssid_to_find[MAX_SSID_LEN+1] = {0};
 char scanned_ssid[MAX_SSID_LEN+1] = {0};
+char wps_configmethods_buffer[WPS_CONFIG_METHODS_BUFFER_SIZE] = {0};
 
 //This call back will be invoked when client automatically connect to AP.
 wifi_connectEndpoint_callback callback_connect;
@@ -848,26 +850,26 @@ INT wifi_getCliWpsConfigMethodsSupported(INT ssidIndex, CHAR *methods){
   return RETURN_ERR;
 }
 
-INT wifi_getCliWpsConfigMethodsEnabled(INT ssidIndex, CHAR *output_string){
-  
-  WIFI_LOG_INFO("SSID Index is not applicable here since this is a STA.. Printing SSID Index:%d\n", ssidIndex); 
-  //I think returning push and pin for this would be acceptable
-  if (!is_null_pointer(output_string)){
-    strcpy(output_string, "Push and Pull");
+INT wifi_getCliWpsConfigMethodsEnabled(INT ssidIndex, CHAR *output_string)
+{
+    WIFI_LOG_INFO("SSID Index is not applicable here since this is a STA.. Printing SSID Index:%d\n", ssidIndex); 
+
+    if (output_string == NULL)
+        return RETURN_ERR;
+    strcpy(output_string, wps_configmethods_buffer);
+
     return RETURN_OK;
-  }
-  return RETURN_ERR;
 }
 
-INT wifi_setCliWpsConfigMethodsEnabled(INT ssidIndex, CHAR *methodString){
- 
-  WIFI_LOG_INFO("SSID Index is not applicable here since this is a STA.. Printing SSID Index:%d\n", ssidIndex); 
-  if (!is_null_pointer(methodString)){
-    strcpy(methodString, "Push and Pin");
-    WIFI_LOG_INFO("Supported Methods: Push and Pin\n");
+INT wifi_setCliWpsConfigMethodsEnabled(INT ssidIndex, CHAR *methodString)
+{
+    WIFI_LOG_INFO("SSID Index is not applicable here since this is a STA.. Printing SSID Index:%d\n", ssidIndex); 
+
+    if (methodString == NULL || strlen(methodString) >= WPS_CONFIG_METHODS_BUFFER_SIZE)
+        return RETURN_ERR;
+    strcpy(wps_configmethods_buffer, methodString);
+
     return RETURN_OK;
-  }
-  return RETURN_ERR;
 }
 
 INT wifi_getCliWpsConfigurationState(INT ssidIndex, CHAR *output_string){
@@ -954,7 +956,8 @@ INT wifi_setCliWpsEnrolleePin(INT ssidIndex, CHAR *wps_pin){
         return RETURN_ERR;
 
     wifiStatusCode_t connError = WIFI_HAL_CONNECTING;
-    (*callback_connect)(1, "", &connError);
+    if (callback_connect)
+        (*callback_connect)(1, "", &connError);
     WIFI_LOG_INFO("Connection in progress..\n");
 
  #if 0
@@ -1280,10 +1283,11 @@ INT wifi_setCliWpsButtonPush(INT ssidIndex){
 
   wifiStatusCode_t connError;
   connError = WIFI_HAL_CONNECTING;
-  (*callback_connect)(1, "", &connError);
+  if (callback_connect)
+      (*callback_connect)(1, "", &connError);
   WIFI_LOG_INFO("Connection in progress..\n");
-   
   WIFI_LOG_INFO("WIFI HAL: WPS Push sent successfully\n");
+
   return RETURN_OK;
 }
 
@@ -1392,7 +1396,7 @@ INT wifi_connectEndpoint(INT ssidIndex, CHAR *AP_SSID, wifiSecurityMode_t AP_sec
        *If password length for WEP64/WEP128 is 5/13 then it must be ASCII key format
        */
 
-      if (strlen(AP_security_PreSharedKey) == 5 || strlen(AP_security_PreSharedKey) ==13)
+      if (AP_security_PreSharedKey && (strlen(AP_security_PreSharedKey) == 5 || strlen(AP_security_PreSharedKey) ==13))
           sprintf(cmd_buf, "SET_NETWORK 0 wep_key0 \"%s\"", AP_security_PreSharedKey);
       else
           sprintf(cmd_buf, "SET_NETWORK 0 wep_key0 %s", AP_security_PreSharedKey);
@@ -1446,13 +1450,13 @@ INT wifi_connectEndpoint(INT ssidIndex, CHAR *AP_SSID, wifiSecurityMode_t AP_sec
       wpaCtrlSendCmd("SET_NETWORK 0 phase1 \"tls_disable_time_checks=1\"");
 #endif
   }
-  
-  WIFI_LOG_INFO("The carootcert:%s\n", carootcert);
-  WIFI_LOG_INFO("The clientcert:%s\n", clientcert);
-  WIFI_LOG_INFO("The privatekey:%s\n", privatekey);
-  WIFI_LOG_DEBUG("The PSK key:%s\n", AP_security_PreSharedKey);
-  WIFI_LOG_DEBUG("The KeyP key:%s\n", AP_security_KeyPassphrase);
-  
+
+  WIFI_LOG_INFO("The carootcert:%s\n", carootcert ? carootcert : "NULL");
+  WIFI_LOG_INFO("The clientcert:%s\n", clientcert ? clientcert : "NULL");
+  WIFI_LOG_INFO("The privatekey:%s\n", privatekey ? privatekey : "NULL");
+  WIFI_LOG_DEBUG("The PSK key:%s\n", AP_security_PreSharedKey ? AP_security_PreSharedKey : "NULL");
+  WIFI_LOG_DEBUG("The KeyP key:%s\n", AP_security_KeyPassphrase ? AP_security_KeyPassphrase : "NULL");
+
   /* EAP with certificates */
   if (access(carootcert, F_OK) != -1){
       
@@ -1511,6 +1515,8 @@ INT wifi_lastConnected_Endpoint(wifi_pairedSSIDInfo_t *pairedSSIDInfo){
     char *tokenValue;
     FILE *f = NULL;
 
+    if (pairedSSIDInfo == NULL)
+        return RETURN_ERR;
     if(!bUpdatedSSIDInfo)
     {
         strcpy(pairedSSIDInfo->ap_ssid, ssid);

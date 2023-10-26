@@ -950,7 +950,10 @@ INT wifi_getNeighboringWiFiDiagnosticResult(INT radioIndex, wifi_neighbor_ap_t *
 {
     size_t return_len=sizeof(return_buf)-1;
     int retry = 0;
-    
+
+    if (neighbor_ap_array == NULL || output_array_size == NULL)
+        return RETURN_ERR;
+
     WIFI_LOG_INFO("Starting a single scan..\n");
     pthread_mutex_lock(&wpa_sup_lock);
     if (cur_scan_state == WIFI_HAL_WPA_SUP_SCAN_STATE_STARTED) {
@@ -1023,6 +1026,9 @@ INT wifi_getSpecificSSIDInfo(const char* SSID, WIFI_HAL_FREQ_BAND band, wifi_nei
     int ret = RETURN_ERR;
     memset(&freq_list_string,0,BUF_SIZE);
     memset(&cmd,0,BUF_SIZE);
+    if (filtered_ap_array == NULL || output_array_size == NULL || SSID == NULL)
+        return RETURN_ERR;
+
     if(band != WIFI_HAL_FREQ_BAN_NONE)
     {
         if( RETURN_OK == getFrequencyListFor_Band(band,freq_list_string) && freq_list_string != NULL)
@@ -1721,6 +1727,8 @@ INT wifi_getRadioTrafficStats(INT radioIndex, wifi_radioTrafficStats_t *output_s
 }
 
 INT wifi_getRadioEnable(INT radioIndex, BOOL *output_bool) {
+    if (output_bool == NULL)
+        return RETURN_ERR;
     *output_bool = (g_wpa_monitor != NULL);
     WIFI_LOG_INFO("The radio is %s\n", g_wpa_monitor ? "enabled" : "not enabled");
     return RETURN_OK;
@@ -1853,16 +1861,20 @@ INT wifi_getRegulatoryDomain(INT radioIndex, CHAR* output_string){
     return ret;
 }
 
-INT wifi_getRadioMaxBitRate(INT radioIndex, CHAR *output_string) {
-    
+INT wifi_getRadioMaxBitRate(INT radioIndex, CHAR *output_string)
+{
+    if (output_string == NULL)
+        return RETURN_ERR;
     WIFI_LOG_INFO("MaxBitRate information will be implemented\n");
-    return RETURN_ERR;
+    return RETURN_OK;
 }
 
-INT wifi_getRadioMCS(INT radioIndex, INT *output_INT){
-    
+INT wifi_getRadioMCS(INT radioIndex, INT *output_INT)
+{
+    if (output_INT == NULL)
+        return RETURN_ERR;
     WIFI_LOG_INFO("MCS could not be determined\n");
-    return RETURN_ERR;
+    return RETURN_OK;
 }
 
 INT wifi_getSSIDTrafficStats(INT ssidIndex, wifi_ssidTrafficStats_t *output_struct) {
@@ -1921,6 +1933,8 @@ INT wifi_getSSIDTrafficStats(INT ssidIndex, wifi_ssidTrafficStats_t *output_stru
 
 INT wifi_getRadioExtChannel(INT radioIndex, CHAR *output_string) {
 
+    if (output_string == NULL)
+        return RETURN_ERR;
     WIFI_LOG_INFO("Extension channel is Auto\n");
     strcpy(output_string, "Auto");
     return RETURN_OK;
@@ -1929,6 +1943,8 @@ INT wifi_getRadioExtChannel(INT radioIndex, CHAR *output_string) {
 /***************Stubbed out functions**********************/
 INT wifi_getRadioNumberOfEntries(ULONG *output) {
     WIFI_LOG_INFO("The radio number of entries is always 1\n");
+    if (output == NULL)
+        return RETURN_ERR;
     *output = 1;
     return RETURN_OK;
 }
@@ -1938,6 +1954,8 @@ INT wifi_setRadioEnable(INT radioIndex, BOOL enable) {
 }
 
 INT wifi_getRadioIfName(INT radioIndex, CHAR *output_string) {
+    if (output_string == NULL)
+        return RETURN_ERR;
     strcpy(output_string, g_ctx.conf.wlan_Interface);
     return RETURN_OK;
 }
@@ -1973,11 +1991,17 @@ INT wifi_setRadioChannel(INT radioIndex, ULONG channel) {
     return RETURN_OK;
 }
 
-INT wifi_getRadioAutoChannelSupported(INT radioIndex, BOOL *output_bool) {
+INT wifi_getRadioAutoChannelSupported(INT radioIndex, BOOL *output_bool)
+{
+    if (output_bool == NULL)
+        return RETURN_ERR;
     return RETURN_OK;
 }
 
-INT wifi_getRadioAutoChannelEnable(INT radioIndex, BOOL *output_bool) {
+INT wifi_getRadioAutoChannelEnable(INT radioIndex, BOOL *output_bool)
+{
+    if (output_bool == NULL)
+        return RETURN_ERR;
     return RETURN_OK;
 }
 
@@ -1985,7 +2009,10 @@ INT wifi_setRadioAutoChannelEnable(INT radioIndex, BOOL enable) {
     return RETURN_OK;
 }
 
-INT wifi_getRadioAutoChannelRefreshPeriod(INT radioIndex, ULONG *output_ulong) {
+INT wifi_getRadioAutoChannelRefreshPeriod(INT radioIndex, ULONG *output_ulong)
+{
+    if (output_ulong == NULL)
+        return RETURN_ERR;
     return RETURN_OK;
 }
 
@@ -2001,7 +2028,10 @@ INT wifi_setRadioExtChannel(INT radioIndex, CHAR *string) {
     return RETURN_OK;
 }
 
-INT wifi_getRadioGuardInterval(INT radioIndex, CHAR *output_string) {
+INT wifi_getRadioGuardInterval(INT radioIndex, CHAR *output_string)
+{
+    if (output_string == NULL)
+        return RETURN_ERR;
     return RETURN_OK;
 }
 
@@ -2013,11 +2043,17 @@ INT wifi_setRadioMCS(INT radioIndex, INT MCS) {
     return RETURN_OK;
 }
 
-INT wifi_getRadioTransmitPowerSupported(INT radioIndex, CHAR *output_list) {
+INT wifi_getRadioTransmitPowerSupported(INT radioIndex, CHAR *output_list)
+{
+    if (output_list == NULL)
+        return RETURN_ERR;
     return RETURN_OK;
 }
 
-INT wifi_getRadioTransmitPower(INT radioIndex, INT *output_INT) {
+INT wifi_getRadioTransmitPower(INT radioIndex, INT *output_INT)
+{
+    if (output_INT == NULL)
+        return RETURN_ERR;
     return RETURN_OK;
 }
 
@@ -2025,11 +2061,17 @@ INT wifi_setRadioTransmitPower(INT radioIndex, ULONG TransmitPower) {
     return RETURN_OK;
 }
 
-INT wifi_getRadioIEEE80211hSupported(INT radioIndex, BOOL *Supported) {
+INT wifi_getRadioIEEE80211hSupported(INT radioIndex, BOOL *Supported)
+{
+    if (Supported == NULL)
+        return RETURN_ERR;
     return RETURN_OK;
 }
 
-INT wifi_getRadioIEEE80211hEnabled(INT radioIndex, BOOL *enable) {
+INT wifi_getRadioIEEE80211hEnabled(INT radioIndex, BOOL *enable)
+{
+    if (enable == NULL)
+        return RETURN_ERR;
     return RETURN_OK;
 }
 
