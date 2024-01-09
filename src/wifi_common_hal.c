@@ -203,7 +203,6 @@ uint32_t g_wpa_sup_pid=0, ap_count=0;
 struct wpa_ctrl *g_wpa_ctrl= NULL;
 struct wpa_ctrl *g_wpa_monitor = NULL; 
 WIFI_HAL_WPA_SUP_SCAN_STATE cur_scan_state = WIFI_HAL_WPA_SUP_SCAN_STATE_IDLE;
-bool scan_data_ready=FALSE;
 pthread_mutex_t wpa_sup_lock;
 char cmd_buf[1024], return_buf[96*1024];
 wifi_neighbor_ap_t ap_list[512];
@@ -954,12 +953,11 @@ INT wifi_getNeighboringWiFiDiagnosticResult(INT radioIndex, wifi_neighbor_ap_t *
     
     WIFI_LOG_INFO("Starting a single scan..\n");
     pthread_mutex_lock(&wpa_sup_lock);
-    if (cur_scan_state == WIFI_HAL_WPA_SUP_SCAN_STATE_STARTED || cur_scan_state == WIFI_HAL_WPA_SUP_SCAN_STATE_RESULTS_RECEIVED) {
+    if (cur_scan_state == WIFI_HAL_WPA_SUP_SCAN_STATE_STARTED) {
         WIFI_LOG_INFO("Scan is already in progress, Waiting for the scan results. \n");
     } else {
         WIFI_LOG_INFO("No in progress scanning, Starting a fresh scan.\n");
         bNoAutoScan=TRUE;
-        scan_data_ready=FALSE;
         wpaCtrlSendCmd("BSS_FLUSH 0");
         wpaCtrlSendCmd("SCAN");
         if (strstr(return_buf, "FAIL-BUSY") != NULL) {
@@ -978,15 +976,9 @@ INT wifi_getNeighboringWiFiDiagnosticResult(INT radioIndex, wifi_neighbor_ap_t *
     }
     pthread_mutex_unlock(&wpa_sup_lock);
     while ((cur_scan_state !=  WIFI_HAL_WPA_SUP_SCAN_STATE_RESULTS_RECEIVED) &&(retry++ < 1000)) {
-        wifi_usleep(WPA_SUP_TIMEOUT);
-        if (scan_data_ready) break; // Previous scan is compleate, scan data is ready
+      wifi_usleep(WPA_SUP_TIMEOUT);
     }
-    pthread_mutex_lock(&wpa_sup_lock);
-    if (cur_scan_state == WIFI_HAL_WPA_SUP_SCAN_STATE_RESULTS_RECEIVED) {
-        scan_data_ready=TRUE;
-        WIFI_LOG_INFO("Result of last scan is ready \n");
-    }
-
+    pthread_mutex_lock(&wpa_sup_lock);    
     if (cur_scan_state != WIFI_HAL_WPA_SUP_SCAN_STATE_RESULTS_RECEIVED) { 
         WIFI_LOG_ERROR("Scan timed out retry times = %d \n",retry);
         //*output_array_size=0;
