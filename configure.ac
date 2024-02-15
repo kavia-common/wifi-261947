@@ -52,6 +52,23 @@ AC_ARG_ENABLE([client_roaming],
          [echo " wifi-client-roaming is disabled"])
 AM_CONDITIONAL([WIFI_CLIENT_ROAMING], [test x$WIFI_CLIENT_ROAMING = xtrue])
 AC_SUBST(WIFI_CLIENT_ROAMING)
+
+# Enable/disable 802.11 kvr by default
+WIFI_CLIENT_ROAMING_ENABLE_KVR_BY_DEFAULT=" "
+AC_ARG_ENABLE([kvr],
+        AS_HELP_STRING([--enable-kvr],[This will enable/disable kvr by default.]),
+        [
+          case "${enableval}" in
+           yes) WIFI_CLIENT_ROAMING_ENABLE_KVR_BY_DEFAULT=true
+                echo " kvr is enabled by default";;
+           no) WIFI_CLIENT_ROAMING_ENABLE_KVR_BY_DEFAULT=false ;;
+          *) AC_MSG_ERROR([bad value ${enableval} for --enable-kvr ]) ;;
+           esac
+           ],
+         [echo " kvr is disabled by default"])
+AM_CONDITIONAL([WIFI_CLIENT_ROAMING_ENABLE_KVR_BY_DEFAULT], [test x$WIFI_CLIENT_ROAMING_ENABLE_KVR_BY_DEFAULT = xtrue])
+AC_SUBST(WIFI_CLIENT_ROAMING_ENABLE_KVR_BY_DEFAULT)
+
 # Checks for typedefs, structures, and compiler characteristics.
 AC_CHECK_HEADER_STDBOOL
 # Checks for library functions.

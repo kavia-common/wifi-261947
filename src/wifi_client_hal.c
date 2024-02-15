@@ -63,7 +63,6 @@ extern size_t printf_decode(u8 *buf, size_t maxlen, const char *str);
 #define MAX_NEIGHBOR_LIMIT  32            /* Max number of APs in neighbor report */
 #ifdef WIFI_CLIENT_ROAMING
 static const char* WIFI_ROAMING_CONFIG_FILE = "/opt/secure/wifi/wifi_roamingControl.json";  /* Persistent storage for Roaming Configuration */
-#define WIFI_DEFAULT_ROAMING_ENABLE false
 #define WIFI_DEFAULT_PRE_ASSN_BEST_THRLD -67
 #define WIFI_DEFAULT_PRE_ASSN_BEST_DELTA 3
 #define WIFI_DEFAULT_BEST_DELTA_CONNECTED   12
@@ -2091,6 +2090,7 @@ static int roaming_controls_load(wifi_roamingCtrl_t *roaming_controls_ptr)
     if (!cjson_roamingEnable || !cjson_preassnBestThreshold || !cjson_preassnBestDelta)
     {
         WIFI_LOG_ERROR("Corrupted roaming values, Unable to load initial configs from %s !\n", WIFI_ROAMING_CONFIG_FILE);
+        cJSON_Delete(cjson_roaming_config);
         return RETURN_ERR;
     }
 
@@ -2204,12 +2204,16 @@ int wifi_setRoamingControl (int ssidIndex, wifi_roamingCtrl_t *roaming_controls_
 int initialize_roaming_config()
 {
     wifi_roamingCtrl_t roaming_controls;
+    bool enable_kvr = false;
+#ifdef WIFI_CLIENT_ROAMING_ENABLE_KVR_BY_DEFAULT
+    enable_kvr = true;
+#endif
 
     memset(&pstRoamingCtrl, 0, sizeof(wifi_roamingCtrl_t));
 
     // Initialize default values
     memset(&roaming_controls, 0, sizeof(wifi_roamingCtrl_t));
-    roaming_controls.roamingEnable = WIFI_DEFAULT_ROAMING_ENABLE;
+    roaming_controls.roamingEnable = enable_kvr;
     roaming_controls.preassnBestThreshold = WIFI_DEFAULT_PRE_ASSN_BEST_THRLD;
     roaming_controls.preassnBestDelta = WIFI_DEFAULT_PRE_ASSN_BEST_DELTA;
     roaming_controls.selfSteerOverride = WIFI_DEFAULT_SELF_STEER_OVERRIDE_ENABLE;
@@ -2220,7 +2224,7 @@ int initialize_roaming_config()
     roaming_controls.postAssnLevelDeltaDisconnected = WIFI_DEFAULT_BEST_DELTA_DISCONNECTED;
     roaming_controls.postAssnAPctrlThreshold = WIFI_DEFAULT_AP_CONTROL_THRESHOLD;
     roaming_controls.postAssnAPctrlTimeframe = WIFI_DEFAULT_AP_CONTROL_TIMEFRAME;
-    roaming_controls.roam80211kvrEnable = false;
+    roaming_controls.roam80211kvrEnable = enable_kvr;
 
     if (RETURN_OK != roaming_controls_load(&roaming_controls))
         roaming_controls_save(&roaming_controls);
