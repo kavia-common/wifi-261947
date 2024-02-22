@@ -953,7 +953,6 @@ INT wifi_getNeighboringWiFiDiagnosticResult(INT radioIndex, wifi_neighbor_ap_t *
     
     WIFI_LOG_INFO("Starting a single scan..\n");
     pthread_mutex_lock(&wpa_sup_lock);
-    wpaCtrlSendCmd("SCAN_LOG_LEVEL default");
     if (cur_scan_state == WIFI_HAL_WPA_SUP_SCAN_STATE_STARTED) {
         WIFI_LOG_INFO("Scan is already in progress, Waiting for the scan results. \n");
     } else {
@@ -1013,64 +1012,6 @@ INT wifi_getNeighboringWiFiDiagnosticResult(INT radioIndex, wifi_neighbor_ap_t *
    bNoAutoScan=FALSE;
    pthread_mutex_unlock(&wpa_sup_lock);
    return RETURN_ERR; 
-}
-
-INT wifi_waitForScanResults(void)
-{
-    int retry = 0;
-
-    if(cur_scan_state == WIFI_HAL_WPA_SUP_SCAN_STATE_STARTED)
-    {
-        WIFI_LOG_INFO("Wpa supplicant scan is already in progress, waiting for the scan results.\n");
-    }
-    else if(wifi_getWpaSupplicantStatus() != 0)
-    {
-        WIFI_LOG_ERROR("wpa supplicant is not responding\n");
-        return RETURN_ERR;
-    }
-    else
-    {
-        pthread_mutex_lock(&wpa_sup_lock);
-        bNoAutoScan = TRUE;
-        wpaCtrlSendCmd("SCAN_LOG_LEVEL suppressed");
-        wpaCtrlSendCmd("BSS_FLUSH 0");
-        wpaCtrlSendCmd("SCAN");
-
-        if(strstr(return_buf, "FAIL-BUSY") != NULL)
-        {
-            WIFI_LOG_ERROR("Wpa supplicant scan command returned %s FAILED \n", return_buf);
-            cur_scan_state = WIFI_HAL_WPA_SUP_SCAN_STATE_IDLE;
-            bNoAutoScan = FALSE;
-            wpaCtrlSendCmd("SCAN_LOG_LEVEL default");
-            pthread_mutex_unlock(&wpa_sup_lock);
-            return RETURN_ERR;
-        }
-        else
-        {
-            WIFI_LOG_INFO("Wpa supplicant scan command successfully initiated\n");
-            cur_scan_state = WIFI_HAL_WPA_SUP_SCAN_STATE_STARTED;
-        }
-        pthread_mutex_unlock(&wpa_sup_lock);
-    }
-
-    /* Wait till the scan results are received */
-    while((cur_scan_state !=  WIFI_HAL_WPA_SUP_SCAN_STATE_RESULTS_RECEIVED) && (retry++ < 1000)) 
-    {
-        wifi_usleep(WPA_SUP_TIMEOUT);
-    }
-
-    if(cur_scan_state != WIFI_HAL_WPA_SUP_SCAN_STATE_RESULTS_RECEIVED)
-    {
-        WIFI_LOG_ERROR("Wpa supplicant scan timed out retry times = %d \n", retry);
-    }
-
-    pthread_mutex_lock(&wpa_sup_lock);
-    cur_scan_state = WIFI_HAL_WPA_SUP_SCAN_STATE_IDLE;
-    bNoAutoScan = FALSE;
-    wpaCtrlSendCmd("SCAN_LOG_LEVEL default");
-    pthread_mutex_unlock(&wpa_sup_lock);
-    WIFI_LOG_INFO("Wpa supplicant single scan completed..\n");
-    return RETURN_OK;
 }
 
 INT wifi_getSpecificSSIDInfo(const char* SSID, WIFI_HAL_FREQ_BAND band, wifi_neighbor_ap_t **filtered_ap_array, UINT *output_array_size)   // ssid, band , output_array
@@ -1536,7 +1477,6 @@ static int wifi_getRadioChannelFromFrequency(int frequency)
     else
         return 0;
 }
-
 // Ping to wpa_supplicant and get connection Status, Ret = 0-> success, -1-> Response failure ,-2-> Command failure
 int wifi_getWpaSupplicantStatus()
 {
