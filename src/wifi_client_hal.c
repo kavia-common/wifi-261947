@@ -251,17 +251,17 @@ void wifi_telemetry_callback_register (wifi_telemetry_ops_t *telemetry_ops)
 
 void telemetry_init(char* name)
 {
-    if (callback_telemetry) callback_telemetry->init(name);
+    if (callback_telemetry && callback_telemetry->init) callback_telemetry->init(name);
 }
 
 void telemetry_event_s(char* marker, char* value)
 {
-    if (callback_telemetry) callback_telemetry->event_s(marker, value);
+    if (callback_telemetry && callback_telemetry->event_s) callback_telemetry->event_s(marker, value);
 }
 
 void telemetry_event_d(char* marker, int value)
 {
-    if (callback_telemetry) callback_telemetry->event_d(marker, value);
+    if (callback_telemetry && callback_telemetry->event_d) callback_telemetry->event_d(marker, value);
 }
 
 /****** Helper functions ******/
