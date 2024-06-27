@@ -233,18 +233,21 @@ wifi_telemetry_ops_t *callback_telemetry;
 
 void wifi_connectEndpoint_callback_register(wifi_connectEndpoint_callback callback_proc)
 {
+    CHECK_WIFI_INIT_DONE();
     WIFI_LOG_INFO("Registering connect callback...\n");
     callback_connect=callback_proc;
 }
 
 void wifi_disconnectEndpoint_callback_register(wifi_disconnectEndpoint_callback callback_proc)
 {
+    CHECK_WIFI_INIT_DONE();
     WIFI_LOG_INFO("Registering disconnect callback...\n");
     callback_disconnect=callback_proc;
 }
 
 void wifi_telemetry_callback_register (wifi_telemetry_ops_t *telemetry_ops)
 {
+    CHECK_WIFI_INIT_DONE();
     WIFI_LOG_INFO("Registering telemetry callback...\n");
     callback_telemetry = telemetry_ops;
 }
@@ -809,6 +812,7 @@ void* monitor_thread_task(void *param)
 /**************************************************************************************************/
 
 INT wifi_getCliWpsEnable(INT ssidIndex, BOOL *output_bool){
+  CHECK_WIFI_INIT_DONE();
   WIFI_LOG_INFO("SSID Index is not applicable here since this is a STA.. Printing SSID Index:%d\n", ssidIndex);
   return RETURN_OK;
 }
@@ -838,7 +842,7 @@ return RETURN_OK;
 }
 
 INT wifi_getCliWpsConfigMethodsSupported(INT ssidIndex, CHAR *methods){
-  
+  CHECK_WIFI_INIT_DONE();
   WIFI_LOG_INFO("SSID Index is not applicable here since this is a STA.. Printing SSID Index:%d\n", ssidIndex); 
   //Return all the methods: Push and Pin
  
@@ -852,6 +856,7 @@ INT wifi_getCliWpsConfigMethodsSupported(INT ssidIndex, CHAR *methods){
 
 INT wifi_getCliWpsConfigMethodsEnabled(INT ssidIndex, CHAR *output_string)
 {
+    CHECK_WIFI_INIT_DONE();
     WIFI_LOG_INFO("SSID Index is not applicable here since this is a STA.. Printing SSID Index:%d\n", ssidIndex); 
 
     if (output_string == NULL)
@@ -863,6 +868,7 @@ INT wifi_getCliWpsConfigMethodsEnabled(INT ssidIndex, CHAR *output_string)
 
 INT wifi_setCliWpsConfigMethodsEnabled(INT ssidIndex, CHAR *methodString)
 {
+    CHECK_WIFI_INIT_DONE();
     WIFI_LOG_INFO("SSID Index is not applicable here since this is a STA.. Printing SSID Index:%d\n", ssidIndex); 
 
     if (methodString == NULL || strlen(methodString) >= WPS_CONFIG_METHODS_BUFFER_SIZE)
@@ -873,13 +879,12 @@ INT wifi_setCliWpsConfigMethodsEnabled(INT ssidIndex, CHAR *methodString)
 }
 
 INT wifi_getCliWpsConfigurationState(INT ssidIndex, CHAR *output_string){
- 
   WIFI_LOG_INFO("SSID Index is not applicable here since this is a STA.. Printing SSID Index:%d\n", ssidIndex); 
   return RETURN_OK;
 }
 
 INT wifi_setCliWpsEnrolleePin(INT ssidIndex, CHAR *wps_pin){
-
+    CHECK_WIFI_INIT_DONE();
     WIFI_LOG_INFO("WPS Pin Call\n");
 
     WIFI_LOG_DEBUG("wps_pin = %s\n", wps_pin);
@@ -1025,6 +1030,7 @@ int parse_wps_pbc_accesspoints(char *buf,wifi_wps_pbc_ap_t ap_list[])
 // Cancel WPS Pairing Operation
 INT wifi_cancelWpsPairing ()
 {
+    CHECK_WIFI_INIT_DONE();
     int retStatus = RETURN_ERR;
 
     // Check for any inprogress WPS operation
@@ -1238,7 +1244,7 @@ void* start_wifi_wps_connection(void *param)
 
 
 INT wifi_setCliWpsButtonPush(INT ssidIndex){
- 
+  CHECK_WIFI_INIT_DONE();
   WIFI_LOG_INFO("SSID Index is not applicable here since this is a STA.. Printing SSID Index:%d\n", ssidIndex); 
   
   WIFI_LOG_INFO("WPS Push Button Call\n");
@@ -1292,7 +1298,7 @@ INT wifi_setCliWpsButtonPush(INT ssidIndex){
 }
 
 INT wifi_connectEndpoint(INT ssidIndex, CHAR *AP_SSID, wifiSecurityMode_t AP_security_mode, CHAR *AP_security_WEPKey, CHAR *AP_security_PreSharedKey, CHAR *AP_security_KeyPassphrase,int saveSSID,CHAR * eapIdentity,CHAR * carootcert,CHAR * clientcert,CHAR * privatekey){
-  
+  CHECK_WIFI_INIT_DONE();
   int retStatus = -1;
   WIFI_LOG_INFO("SSID Index is not applicable here since this is a STA.. Printing SSID Index:%d\n", ssidIndex);
   
@@ -1504,6 +1510,7 @@ INT wifi_connectEndpoint(INT ssidIndex, CHAR *AP_SSID, wifiSecurityMode_t AP_sec
 }
 
 INT wifi_lastConnected_Endpoint(wifi_pairedSSIDInfo_t *pairedSSIDInfo){
+    CHECK_WIFI_INIT_DONE();
     char buf[512];
     char *saveptr = NULL;
     static char ssid[32]={0};
@@ -1632,7 +1639,7 @@ INT wifi_lastConnected_Endpoint(wifi_pairedSSIDInfo_t *pairedSSIDInfo){
 }
 
 INT wifi_disconnectEndpoint(INT ssidIndex, CHAR *AP_SSID){
-
+ CHECK_WIFI_INIT_DONE();
  WIFI_LOG_INFO("SSID Index is not applicable here since this is a STA.. Printing SSID Index:%d\n", ssidIndex); 
  
  WIFI_LOG_INFO("Received request to disconnect from AP\n");
@@ -1644,7 +1651,7 @@ INT wifi_disconnectEndpoint(INT ssidIndex, CHAR *AP_SSID){
 
 // Clear SSID info from HAL
 INT wifi_clearSSIDInfo(INT ssidIndex) {
-
+    CHECK_WIFI_INIT_DONE();
     int status = RETURN_ERR;
     char *cmd = "cat /opt/secure/wifi/wpa_supplicant.conf | sed '/network/,$d' > \
                  /opt/secure/wifi/wpa_supplicant.conf.bk && \
@@ -2179,6 +2186,7 @@ static int roaming_controls_save(wifi_roamingCtrl_t *roaming_controls_ptr)
 
 int wifi_getRoamingControl(INT ssidIndex, wifi_roamingCtrl_t *roaming_controls_ptr)
 {
+    CHECK_WIFI_INIT_DONE();
     WIFI_LOG_DEBUG("Entering ... (%s) \n",__FUNCTION__);
 
     if (roaming_controls_ptr == NULL)
@@ -2194,6 +2202,7 @@ int wifi_getRoamingControl(INT ssidIndex, wifi_roamingCtrl_t *roaming_controls_p
 
 int wifi_setRoamingControl (int ssidIndex, wifi_roamingCtrl_t *roaming_controls_ptr)
 {
+    CHECK_WIFI_INIT_DONE();
     if (RETURN_OK == wifi_getWpaSupplicantStatus())
     {
         if (RETURN_OK == roaming_controls_apply(roaming_controls_ptr) && RETURN_OK == roaming_controls_save(&pstRoamingCtrl))

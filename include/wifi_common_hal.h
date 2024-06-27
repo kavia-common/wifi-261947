@@ -252,6 +252,22 @@
 #define WIFI_HAL_MAINTENANCE_VERSION 0   //!<  This is the maintenance version of the HAL.
 
 /**
+ * @brief Defines for wifi init flag
+ */
+extern BOOL init_done;
+
+/**
+ * @brief Defines to check wifi init done or not
+ */
+#define CHECK_WIFI_INIT_DONE() \
+  do { \
+        if (init_done == false) { \
+            WIFI_LOG_ERROR("Wifi init is not done\n"); \
+            return RETURN_ERR; \
+        } \
+    } while(0)
+
+/**
  * @brief Enumerators for Wifi RSSI Levels
  */
 typedef enum {
