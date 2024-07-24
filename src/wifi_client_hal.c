@@ -836,7 +836,7 @@ INT wifi_setCliWpsDevicePIN(INT ssidIndex, ULONG pin){
     return RETURN_OK;
   }
   WIFI_LOG_INFO("Error setting the device pin\n");
-  return RETURN_ERR; 
+  return RETURN_ERR;
 #endif
 return RETURN_OK;
 }
@@ -845,10 +845,10 @@ INT wifi_getCliWpsConfigMethodsSupported(INT ssidIndex, CHAR *methods){
   CHECK_WIFI_INIT_DONE();
   WIFI_LOG_INFO("SSID Index is not applicable here since this is a STA.. Printing SSID Index:%d\n", ssidIndex); 
   //Return all the methods: Push and Pin
- 
+
   if (!is_null_pointer(methods)){
-    strcpy(methods, "Push and Pin");
-    WIFI_LOG_INFO("Supported Methods: Push and Pin\n");
+    strcpy(methods, "PushButton,PIN");
+    WIFI_LOG_INFO("Supported Methods: PushButton and Pin\n");
     return RETURN_OK;
   }
   return RETURN_ERR;
@@ -870,10 +870,33 @@ INT wifi_setCliWpsConfigMethodsEnabled(INT ssidIndex, CHAR *methodString)
 {
     CHECK_WIFI_INIT_DONE();
     WIFI_LOG_INFO("SSID Index is not applicable here since this is a STA.. Printing SSID Index:%d\n", ssidIndex); 
+    const char *validMethods[] = {"PushButton", "PIN"};
+    int i, numValidMethods = sizeof(validMethods) / sizeof(validMethods[0]);
 
-    if (methodString == NULL || strlen(methodString) >= WPS_CONFIG_METHODS_BUFFER_SIZE)
+    if (methodString == NULL || strlen(methodString) >= WPS_CONFIG_METHODS_BUFFER_SIZE || strlen(methodString) == 0)
         return RETURN_ERR;
-    strcpy(wps_configmethods_buffer, methodString);
+
+    char tempBuffer[WPS_CONFIG_METHODS_BUFFER_SIZE];
+    strncpy(tempBuffer, methodString, WPS_CONFIG_METHODS_BUFFER_SIZE - 1);
+    tempBuffer[WPS_CONFIG_METHODS_BUFFER_SIZE - 1] = '\0';
+
+    char *token = strtok(tempBuffer, ",");
+
+    while (token != NULL)
+    {
+        for (i = 0; i < numValidMethods; i++)
+            if (strcmp(token, validMethods[i]) == 0)
+                break;
+
+        if (i == numValidMethods)
+        {
+            WIFI_LOG_INFO("Invalid WPS Config Method input: %s\n",token);
+            return RETURN_ERR;
+        }
+        token = strtok(NULL, ",");
+    }
+    strncpy(wps_configmethods_buffer, methodString, WPS_CONFIG_METHODS_BUFFER_SIZE - 1);
+    wps_configmethods_buffer[WPS_CONFIG_METHODS_BUFFER_SIZE - 1] = '\0';
 
     return RETURN_OK;
 }
@@ -1297,15 +1320,22 @@ INT wifi_setCliWpsButtonPush(INT ssidIndex){
   return RETURN_OK;
 }
 
-INT wifi_connectEndpoint(INT ssidIndex, CHAR *AP_SSID, wifiSecurityMode_t AP_security_mode, CHAR *AP_security_WEPKey, CHAR *AP_security_PreSharedKey, CHAR *AP_security_KeyPassphrase,int saveSSID,CHAR * eapIdentity,CHAR * carootcert,CHAR * clientcert,CHAR * privatekey){
+INT wifi_connectEndpoint(INT ssidIndex, CHAR *AP_SSID, wifiSecurityMode_t AP_security_mode,
+  CHAR *AP_security_WEPKey, CHAR *AP_security_PreSharedKey, CHAR *AP_security_KeyPassphrase,
+  int saveSSID,CHAR * eapIdentity,CHAR * carootcert,CHAR * clientcert,CHAR * privatekey)
+{
   CHECK_WIFI_INIT_DONE();
   int retStatus = -1;
   WIFI_LOG_INFO("SSID Index is not applicable here since this is a STA.. Printing SSID Index:%d\n", ssidIndex);
-  
+
   WIFI_LOG_INFO("Save SSID value:%d\n", saveSSID);
 
   pthread_mutex_lock(&wpa_sup_lock);          /* Locking in the mutex before connect */
   isPrivateSSID=saveSSID;
+
+  if (saveSSID != 0 && saveSSID != 1)
+      goto exit_err;
+
   if (isPrivateSSID) {
       WIFI_LOG_INFO("Will save network to wpa_supplicant.conf if connect is successful\n");
   }
@@ -1313,16 +1343,20 @@ INT wifi_connectEndpoint(INT ssidIndex, CHAR *AP_SSID, wifiSecurityMode_t AP_sec
       WIFI_LOG_INFO("Will not save network to wpa_supplicant.conf\n");
   }
 
-
   WIFI_LOG_INFO("Requesting connection to AP\n");
-  
+
+  if (AP_security_mode < WIFI_SECURITY_NONE || AP_security_mode > WIFI_SECURITY_WPA3_SAE)
+  {
+      WIFI_LOG_INFO("Security mode is invalid:%d\n", AP_security_mode);
+      goto exit_err;
+  }
   WIFI_LOG_INFO("Security mode:%d\n", AP_security_mode);
   retStatus=wpaCtrlSendCmd("REMOVE_NETWORK 0");
   if ((strstr (return_buf, "FAIL") != NULL) || (retStatus != 0))
   {
       WIFI_LOG_ERROR( "%s: REMOVE_NETWORK 0 failed error %d  \n", __FUNCTION__,retStatus);
   }
-  
+
   wpaCtrlSendCmd("ADD_NETWORK");
 
   /* Set SSID */
@@ -1359,7 +1393,11 @@ INT wifi_connectEndpoint(INT ssidIndex, CHAR *AP_SSID, wifiSecurityMode_t AP_sec
          WIFI_LOG_ERROR("Failed to set sae_password\n");
       }
 #endif
-
+      if (AP_security_PreSharedKey == NULL)
+      {
+          WIFI_LOG_INFO("PreSharedKey is NULL\n");
+          goto exit_err;
+      }
       /* Set the PSK */
       sprintf(cmd_buf, "SET_NETWORK 0 psk \"%s\"", AP_security_PreSharedKey);
       wpaCtrlSendCmd(cmd_buf);
@@ -1373,12 +1411,11 @@ INT wifi_connectEndpoint(INT ssidIndex, CHAR *AP_SSID, wifiSecurityMode_t AP_sec
           WIFI_LOG_ERROR("erorr connecting to BSS (%d), but user didn't supply callback\n",
             connError);
         }
-        pthread_mutex_unlock(&wpa_sup_lock);
         if (!isPrivateSSID)
         {
             isPrivateSSID = 1;
         }
-        return RETURN_OK;
+        goto exit_err;
       }
   }
   else if (AP_security_mode == WIFI_SECURITY_WPA_ENTERPRISE_TKIP ||
@@ -1416,7 +1453,7 @@ INT wifi_connectEndpoint(INT ssidIndex, CHAR *AP_SSID, wifiSecurityMode_t AP_sec
 //      sprintf(cmd_buf, "SET_NETWORK 0 wep_key0 \"%s\"", AP_security_KeyPassphrase);
 //      wpaCtrlSendCmd(cmd_buf);
   }
-  
+
   /* Allow us to connect to hidden SSIDs */
   wpaCtrlSendCmd("SET_NETWORK 0 scan_ssid 1");
       
@@ -1430,14 +1467,14 @@ INT wifi_connectEndpoint(INT ssidIndex, CHAR *AP_SSID, wifiSecurityMode_t AP_sec
       AP_security_mode == WIFI_SECURITY_WPA_WPA2_PSK)
   {
       WIFI_LOG_INFO("Setting TKIP values\n");
-    
+
       wpaCtrlSendCmd("SET_NETWORK 0 pairwise CCMP TKIP");
-          
+
       wpaCtrlSendCmd("SET_NETWORK 0 group CCMP TKIP");
-          
+
       wpaCtrlSendCmd("SET_NETWORK 0 proto WPA RSN");
   }
-  
+
   if (AP_security_mode == WIFI_SECURITY_WPA_ENTERPRISE_TKIP ||
       AP_security_mode == WIFI_SECURITY_WPA_ENTERPRISE_AES ||
       AP_security_mode == WIFI_SECURITY_WPA2_ENTERPRISE_TKIP ||
@@ -1446,7 +1483,7 @@ INT wifi_connectEndpoint(INT ssidIndex, CHAR *AP_SSID, wifiSecurityMode_t AP_sec
   {
       WIFI_LOG_INFO("EAP Identity %s\n", eapIdentity);
       sprintf(cmd_buf, "SET_NETWORK 0 identity \"%s\"", eapIdentity);
-      
+
       wpaCtrlSendCmd(cmd_buf);
 
       wpaCtrlSendCmd("SET_NETWORK 0 eap TLS");
@@ -1455,6 +1492,55 @@ INT wifi_connectEndpoint(INT ssidIndex, CHAR *AP_SSID, wifiSecurityMode_t AP_sec
       WIFI_LOG_INFO("Setting tls_disable_time_checks=1\n");
       wpaCtrlSendCmd("SET_NETWORK 0 phase1 \"tls_disable_time_checks=1\"");
 #endif
+  /* EAP with certificates */
+
+      if (carootcert && *carootcert)
+      {
+          if(access(carootcert, F_OK) == -1)
+          {
+              WIFI_LOG_INFO("File does not exist.\n");
+              goto exit_err;
+          }
+          else
+          {
+              WIFI_LOG_INFO("CA Root certificate exists\n");
+              sprintf(cmd_buf, "SET_NETWORK 0 ca_cert \"%s\"", carootcert);
+              wpaCtrlSendCmd(cmd_buf);
+          }
+      }
+
+      if (clientcert && *clientcert)
+      {
+          if(access(clientcert, F_OK) == -1)
+          {
+              WIFI_LOG_INFO("Client cert does not exist\n");
+              goto exit_err;
+          }
+          else
+          {
+              WIFI_LOG_INFO("Client Certificate exists\n");
+              sprintf(cmd_buf, "SET_NETWORK 0 client_cert \"%s\"", clientcert);
+              wpaCtrlSendCmd(cmd_buf);
+          }
+      }
+      if (privatekey && *privatekey)
+      {
+          if(access(privatekey, F_OK) == -1)
+          {
+              WIFI_LOG_INFO("Private key does not exist\n");
+              goto exit_err;
+          }
+          else
+          {
+              WIFI_LOG_INFO("Private Key exists\n");
+              sprintf(cmd_buf, "SET_NETWORK 0 private_key \"%s\"", privatekey);
+              wpaCtrlSendCmd(cmd_buf);
+
+              sprintf(cmd_buf, "SET_NETWORK 0 private_key_passwd \"%s\"", AP_security_KeyPassphrase);
+              WIFI_LOG_INFO("Command is:%s\n", cmd_buf);
+              wpaCtrlSendCmd(cmd_buf);
+          }
+      }
   }
 
   WIFI_LOG_INFO("The carootcert:%s\n", carootcert ? carootcert : "NULL");
@@ -1463,50 +1549,29 @@ INT wifi_connectEndpoint(INT ssidIndex, CHAR *AP_SSID, wifiSecurityMode_t AP_sec
   WIFI_LOG_DEBUG("The PSK key:%s\n", AP_security_PreSharedKey ? AP_security_PreSharedKey : "NULL");
   WIFI_LOG_DEBUG("The KeyP key:%s\n", AP_security_KeyPassphrase ? AP_security_KeyPassphrase : "NULL");
 
-  /* EAP with certificates */
-  if (access(carootcert, F_OK) != -1){
-      
-      WIFI_LOG_INFO("CA Root certificate exists\n");
-      sprintf(cmd_buf, "SET_NETWORK 0 ca_cert \"%s\"", carootcert);
-      wpaCtrlSendCmd(cmd_buf);
-  }
 
-  if (access(clientcert, F_OK) != -1){
-      
-      WIFI_LOG_INFO("Client Certificate exists\n");
-      sprintf(cmd_buf, "SET_NETWORK 0 client_cert \"%s\"", clientcert);
-      wpaCtrlSendCmd(cmd_buf);
-  }
-
-  if (access(privatekey, F_OK) != -1){
-      
-      WIFI_LOG_INFO("Private Key exists\n");
-      sprintf(cmd_buf, "SET_NETWORK 0 private_key \"%s\"", privatekey);
-      wpaCtrlSendCmd(cmd_buf);
-      
-      sprintf(cmd_buf, "SET_NETWORK 0 private_key_passwd \"%s\"", AP_security_KeyPassphrase);
-      WIFI_LOG_INFO("Command is:%s\n", cmd_buf);
-      wpaCtrlSendCmd(cmd_buf);
-  }
-  
   wpaCtrlSendCmd("SET_NETWORK 0 mode 0");
-  
+
   snprintf (ssid_to_find, sizeof (ssid_to_find), "%s", AP_SSID);
   WIFI_LOG_INFO("Setting ssid_to_find to [%s]\n", ssid_to_find);
-  
+
   wpaCtrlSendCmd("ENABLE_NETWORK 0");
   wpaCtrlSendCmd("REASSOCIATE");
-  
+
   if(saveSSID){
     WIFI_LOG_INFO("Connecting to the specified access point\n");
     wifiStatusCode_t connError;
     connError = WIFI_HAL_CONNECTING;
-    if (callback_connect) (*callback_connect)(1, AP_SSID, &connError);    
-  }    
+    if (callback_connect) (*callback_connect)(1, AP_SSID, &connError);
+  }
 
   WIFI_LOG_INFO("Leaving WiFi Connect Endpoint function\n");
   pthread_mutex_unlock(&wpa_sup_lock);
   return RETURN_OK;
+
+exit_err:
+  pthread_mutex_unlock(&wpa_sup_lock);
+  return RETURN_ERR;
 }
 
 INT wifi_lastConnected_Endpoint(wifi_pairedSSIDInfo_t *pairedSSIDInfo){

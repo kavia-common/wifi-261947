@@ -486,12 +486,12 @@ INT wifi_uninit() {
     WIFI_LOG_INFO("Stopping monitor thread\n");
 
     WIFI_LOG_INFO("Disconnecting from the network\n");
-    
+
     //check if "init_done" is not true (if previous init is not successful)
     //This helps to find if "wpa_health_mon_thread" created with a "pthread_create" during init or not.
     if(init_done == false) {
        WIFI_LOG_INFO("Previous wifi init is not successful\n");
-       return RETURN_OK;
+       return RETURN_ERR;
     }
 
 
@@ -1406,6 +1406,9 @@ INT wifi_getBaseBSSID(INT ssidIndex, CHAR *output_string) {
     char *bssid = NULL;
     int maxBssidLen = 18;
 
+    if (output_string == NULL)
+        return RETURN_ERR;
+
     pthread_mutex_lock(&wpa_sup_lock);
     int retStatus = wpaCtrlSendCmd("STATUS");
     if (retStatus == -2)
@@ -1414,7 +1417,7 @@ INT wifi_getBaseBSSID(INT ssidIndex, CHAR *output_string) {
     if (bssid == NULL)
         goto exit_err;
     else
-        if (output_string != NULL) strncpy(output_string, bssid,maxBssidLen);
+        strncpy(output_string, bssid,maxBssidLen);
 
     pthread_mutex_unlock(&wpa_sup_lock);
     return RETURN_OK;
@@ -1673,7 +1676,7 @@ INT wifi_getRadioTrafficStats(INT radioIndex, wifi_radioTrafficStats_t *output_s
 
     if(!output_struct) {
         WIFI_LOG_INFO("output struct is null");
-        return 0;
+        return RETURN_ERR;
     }
 
     // memset arrays
@@ -1897,7 +1900,7 @@ INT wifi_getSSIDTrafficStats(INT ssidIndex, wifi_ssidTrafficStats_t *output_stru
 
     if(!output_struct) {
       WIFI_LOG_INFO("output struct is null");
-      return 0;
+      return RETURN_ERR;
     }
     system("wl counter > /tmp/wlparam.txt");
     bufPtr=wifi_readFile(filename, false);
@@ -1977,6 +1980,9 @@ INT wifi_setRadioScanningFreqList(INT radioIndex, const CHAR *freqList)
    CHECK_WIFI_INIT_DONE();
    int result = RETURN_OK;
    char cmd[BUF_SIZE];
+
+   if (freqList == NULL || strlen(freqList) == 0)
+       return RETURN_ERR;
 
    memset(cmd,0,BUF_SIZE);
    snprintf(cmd,BUF_SIZE,"SET freq_list %s",freqList);
