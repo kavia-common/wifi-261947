@@ -406,15 +406,15 @@ INT wifi_initWithConfig(wifi_halConfig_t *conf)
     // Starting wpa_supplicant service if it is not already started
     WIFI_LOG_INFO("Starting wpa_supplicant service \n");
 
-    #ifndef RDKC
-    system("systemctl start wpa_supplicant");
-    #else
-    system("/etc/init.d/wpa_supplicant.service restart");
-    #endif
-
    bool interfaceExists = wifi_interfaceExists(g_ctx.conf.wlan_Interface);
    if(interfaceExists)
    {
+
+        #ifndef RDKC
+        system("systemctl start wpa_supplicant");
+        #else
+        system("/etc/init.d/wpa_supplicant.service restart");
+        #endif
 
         /* Starting wpa_supplicant may take some time, try 75 times before giving up */
         retry = 0;    
