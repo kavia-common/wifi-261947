@@ -173,6 +173,7 @@ BOOL bIsWpsCompleted = TRUE;
 BOOL bIsPBCOverlapDetected = FALSE;
 BOOL bWpsPBC = FALSE;
 struct timespec timespec_wps_cancel;
+BOOL isWpa3Connect = FALSE; /* Variable to check whether it is a user triggered connect request for WPA3 */
 
 /* Initialize the state of the supplicant */
 WIFI_HAL_WPA_SUP_STATE cur_sup_state = WIFI_HAL_WPA_SUP_STATE_IDLE;
@@ -549,6 +550,8 @@ void* monitor_thread_task(void *param)
                     pthread_mutex_unlock(&wpa_sup_lock);
 
                     connError = WIFI_HAL_SUCCESS;
+                    /* Clear the flag holding user triggered connect for WPA3 */
+                    isWpa3Connect = FALSE;
 
                     //pthread_mutex_lock(&wpa_sup_lock);
                     /* Save the BSSID in the configuration file */
@@ -635,8 +638,10 @@ void* monitor_thread_task(void *param)
                             else if (0 == strncmp (name_value_entry, "reason=", strlen ("reason=")))
                                 snprintf (reason, sizeof (reason), "%s", name_value_entry + strlen ("reason="));
                         }
-
-                        if (0 == strcmp (reason, "WRONG_KEY"))
+                        /* Send invalid credential error for WPA3 user triggered connect request from
+                         * here also, if not a new error will be sent for CONN_FAILED which might cause
+                         * UI to show different error screen  */
+                        if ((0 == strcmp (reason, "WRONG_KEY")) || ((0 == strcmp (reason, "CONN_FAILED")) && (isWpa3Connect == TRUE)))
                             connError = WIFI_HAL_ERROR_INVALID_CREDENTIALS;
                         else if (0 == strcmp (reason, "AUTH_FAILED"))
                             connError = WIFI_HAL_ERROR_AUTH_FAILED;
@@ -726,6 +731,17 @@ void* monitor_thread_task(void *param)
                     }
                     if (callback_disconnect) (*callback_disconnect)(1, ssid_to_find, &connError);
                 } /* WPA_EVENT_NETWORK_NOT_FOUND */
+                else if (strstr(start, WPA_EVENT_AUTH_REJECT) != NULL)
+                {
+                    if (TRUE == isWpa3Connect)
+                    {
+                        /* Added case to send invalid credential error for user initiated connect request for WPA3 */
+                        WIFI_LOG_INFO("Authentication rejected during connection attempt\n");
+                        connError = WIFI_HAL_ERROR_INVALID_CREDENTIALS;
+                        if (callback_connect)
+                            (*callback_connect) (1, "", &connError);
+                    }
+                }
 #ifdef WIFI_CLIENT_ROAMING
                else if((strstr(start, WPA_EVENT_SIGNAL_CHANGE) != NULL) && isPrivateSSID) {
                    // RSSI Signal Threshold change detected for private SSID.
@@ -1282,6 +1298,8 @@ INT wifi_setCliWpsButtonPush(INT ssidIndex){
         return RETURN_ERR;
   }
 
+  /* Clear the flag holding user triggered connect for WPA3 */
+  isWpa3Connect = FALSE;
   isPrivateSSID=1;
   wpaCtrlSendCmd("REMOVE_NETWORK 0");
   wpaCtrlSendCmd("SAVE_CONFIG");
@@ -1343,6 +1361,8 @@ INT wifi_connectEndpoint(INT ssidIndex, CHAR *AP_SSID, wifiSecurityMode_t AP_sec
       WIFI_LOG_INFO("Will not save network to wpa_supplicant.conf\n");
   }
 
+  /* Clear the flag holding user triggered connect for WPA3 */
+  isWpa3Connect = FALSE;
   WIFI_LOG_INFO("Requesting connection to AP\n");
 
   if (AP_security_mode < WIFI_SECURITY_NONE || AP_security_mode > WIFI_SECURITY_WPA3_SAE)
@@ -1373,9 +1393,13 @@ INT wifi_connectEndpoint(INT ssidIndex, CHAR *AP_SSID, wifiSecurityMode_t AP_sec
   {
       if(AP_security_mode == WIFI_SECURITY_WPA3_PSK_AES){
          WIFI_LOG_INFO("Security mode is WPA2/WPA3\n");
+         /* Set the flag holding user triggered connect for WPA3 */
+         isWpa3Connect = TRUE;
       }
       else if(AP_security_mode == WIFI_SECURITY_WPA3_SAE){
          WIFI_LOG_INFO("Security mode is WPA3\n");
+         /* Set the flag holding user triggered connect for WPA3 */
+         isWpa3Connect = TRUE;
       }
       else{
          WIFI_LOG_INFO("Security mode is PSK\n");
@@ -1710,6 +1734,9 @@ INT wifi_disconnectEndpoint(INT ssidIndex, CHAR *AP_SSID){
  WIFI_LOG_INFO("Received request to disconnect from AP\n");
  
  wpaCtrlSendCmd("DISCONNECT");
+
+ /* Clear the flag holding user triggered connect for WPA3 */
+ isWpa3Connect = FALSE;
  
  return RETURN_OK;
 }
@@ -1740,6 +1767,8 @@ INT wifi_clearSSIDInfo(INT ssidIndex) {
         WIFI_LOG_INFO("Cleared ssid info successfully. \n");
         status = RETURN_OK;
     }
+    /* Clear the flag holding user triggered connect for WPA3 */
+    isWpa3Connect = FALSE;
     pthread_mutex_unlock(&wpa_sup_lock);
     return status;
 }
