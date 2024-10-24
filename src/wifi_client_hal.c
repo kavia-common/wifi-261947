@@ -971,6 +971,7 @@ INT wifi_setCliWpsEnrolleePin(INT ssidIndex, CHAR *wps_pin){
 
     //Trigger wps_pin
     bIsWpsCompleted = FALSE;
+    wpaCtrlSendCmd("SCAN_LOG_LEVEL default");
     sprintf(cmd_buf, "WPS_PIN any"); // the "any" is case-sensitive ("ANY" does not work)
     if (*wps_pin)
     {
@@ -1196,6 +1197,7 @@ void* start_wifi_wps_connection(void *param)
     while(!bIsWpsCompleted) 
     {
         pthread_mutex_lock(&wpa_sup_lock);
+        wpaCtrlSendCmd("SCAN_LOG_LEVEL default");
         wpaCtrlSendCmd("BSS_FLUSH 0");
         bNoAutoScan = TRUE;
         wpaCtrlSendCmd("SCAN");
@@ -1320,6 +1322,7 @@ INT wifi_setCliWpsButtonPush(INT ssidIndex){
       WIFI_LOG_INFO("No Dual-Band support. Initiate Normal PBC.\n");
       bIsWpsCompleted = FALSE;
       pthread_mutex_lock(&wpa_sup_lock);
+      wpaCtrlSendCmd("SCAN_LOG_LEVEL default");
       wpaCtrlSendCmd("WPS_PBC");
       pthread_mutex_unlock(&wpa_sup_lock);
   }
@@ -1580,6 +1583,7 @@ INT wifi_connectEndpoint(INT ssidIndex, CHAR *AP_SSID, wifiSecurityMode_t AP_sec
   snprintf (ssid_to_find, sizeof (ssid_to_find), "%s", AP_SSID);
   WIFI_LOG_INFO("Setting ssid_to_find to [%s]\n", ssid_to_find);
 
+  wpaCtrlSendCmd("SCAN_LOG_LEVEL default");
   wpaCtrlSendCmd("ENABLE_NETWORK 0");
   wpaCtrlSendCmd("REASSOCIATE");
 
@@ -2356,6 +2360,7 @@ int get_wifi_self_steer_matching_bss_list(const char* ssid_to_find,wifi_neighbor
     WIFI_LOG_INFO( "Starting scan for best Neighbor SSIDs ... \n");
     bNoAutoScan = TRUE;
     pthread_mutex_lock(&wpa_sup_lock);
+    wpaCtrlSendCmd("SCAN_LOG_LEVEL default");
     wpaCtrlSendCmd("BSS_FLUSH 0");
     wpaCtrlSendCmd("SCAN");
     cur_scan_state = WIFI_HAL_WPA_SUP_SCAN_STATE_STARTED; 
