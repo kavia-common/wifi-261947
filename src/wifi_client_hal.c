@@ -736,10 +736,11 @@ void* monitor_thread_task(void *param)
                     if (TRUE == isWpa3Connect)
                     {
                         /* Added case to send invalid credential error for user initiated connect request for WPA3 */
-                        WIFI_LOG_INFO("Authentication rejected during connection attempt\n");
+                        WIFI_LOG_INFO("Authentication rejected during WPA3 connection attempt, Disconnecting\n");
                         connError = WIFI_HAL_ERROR_INVALID_CREDENTIALS;
                         if (callback_connect)
                             (*callback_connect) (1, "", &connError);
+                        wpaCtrlSendCmd("DISCONNECT");
                     }
                 }
 #ifdef WIFI_CLIENT_ROAMING
